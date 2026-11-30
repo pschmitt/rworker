@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Count draining cloud workers toward the pool's VM limit until they are deleted.
+
 - Complete structured log and worker-list filter names and cached values in Bash and Zsh.
 
 - Suggest filter names and current worker values when searching logs in the web UI.

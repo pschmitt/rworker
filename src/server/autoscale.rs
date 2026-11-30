@@ -232,6 +232,7 @@ impl ScaleUp {
         now: f64,
         queued: u64,
         active: usize,
+        allocated: usize,
         booting: bool,
     ) -> bool {
         if queued > capacity.pending_threshold {
@@ -242,7 +243,7 @@ impl ScaleUp {
         let sustained = self
             .high_since
             .is_some_and(|since| now - since >= capacity.sustained_seconds);
-        (sustained || active < capacity.minimum) && active < capacity.maximum && !booting
+        (sustained || active < capacity.minimum) && allocated < capacity.maximum && !booting
     }
 
     pub fn attempted(&mut self, now: f64) {
@@ -589,7 +590,11 @@ impl Pool<'_> {
             pending_threshold: count(cfg, "scaleUpPending")?,
             sustained_seconds: count(cfg, "scaleUpAfter")? as f64,
         };
-        if self.scale.decide(&capacity, now, queued, active, booting) {
+        // A draining worker still occupies cloud quota until it is removed.
+        if self
+            .scale
+            .decide(&capacity, now, queued, active, self.workers.len(), booting)
+        {
             eprintln!(
                 "demand: {queued} queued ({} pending, {} building, {slots} slots)",
                 demand.pending, demand.building
@@ -978,6 +983,19 @@ mod tests {
         let demand = parse_circus_queue(b"[]", "x86_64-linux", false).unwrap();
         assert_eq!(demand.pending, 0);
         assert!(parse_circus_queue(b"{}", "x86_64-linux", false).is_err());
+    }
+
+    #[test]
+    fn draining_workers_count_toward_the_pool_cap() {
+        let capacity = Capacity {
+            minimum: 0,
+            maximum: 1,
+            pending_threshold: 1,
+            sustained_seconds: 0.0,
+        };
+        let mut scale = ScaleUp::default();
+        assert!(!scale.decide(&capacity, 0.0, 2, 0, 1, false));
+        assert!(scale.decide(&capacity, 30.0, 2, 0, 0, false));
     }
 
     #[test]
