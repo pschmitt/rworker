@@ -1,8 +1,4 @@
 <div align="center">
-<p align="center">
-  <a href="https://build.brkn.lol/badge/rworker"><img src="https://build.brkn.lol/badge/rworker.svg" alt="circus"></a>
-</p>
-
   <h1>
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/rworker-dark.svg">
@@ -15,7 +11,7 @@
     <a href="https://github.com/pschmitt/rworker/actions/workflows/build.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/build.yaml/badge.svg" alt="build"></a>
     <a href="https://github.com/pschmitt/rworker/actions/workflows/test.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/test.yaml/badge.svg" alt="test"></a>
     <a href="https://github.com/pschmitt/rworker/actions/workflows/lint.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/lint.yaml/badge.svg" alt="lint"></a>
-    <a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=pschmitt&amp;repository=rworker&amp;category=integration"><img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Install the Home Assistant integration"></a>
+    <a href="https://build.brkn.lol/badge/rworker"><img src="https://build.brkn.lol/badge/rworker.svg" alt="circus"></a>
   </p>
 </div>
 
