@@ -12,7 +12,6 @@
   </h1>
   <p>Disposable build workers on OpenStack, GitHub Actions, and GitLab CI.</p>
   <p>
-    <a href="https://nixbot.brkn.lol/repos/github/pschmitt/rworker"><img src="https://nixbot.brkn.lol/repos/github/pschmitt/rworker/badge.svg?branch=main" alt="nixbot"></a>
     <a href="https://github.com/pschmitt/rworker/actions/workflows/build.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/build.yaml/badge.svg" alt="build"></a>
     <a href="https://github.com/pschmitt/rworker/actions/workflows/test.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/test.yaml/badge.svg" alt="test"></a>
     <a href="https://github.com/pschmitt/rworker/actions/workflows/lint.yaml"><img src="https://github.com/pschmitt/rworker/actions/workflows/lint.yaml/badge.svg" alt="lint"></a>
