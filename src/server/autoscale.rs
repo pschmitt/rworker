@@ -567,6 +567,8 @@ impl Pool<'_> {
             + count(cfg, "maxJobs")? * ready as u64;
         let queued = demand.queued(slots);
         let minimum = count(cfg, "minWorkers")? as usize;
+        let idle_scale_down = cfg["demand"]["source"] == "circus";
+        let mut idle_drain_budget = active.saturating_sub(minimum);
         let names: Vec<_> = self.workers.keys().cloned().collect();
         for name in names {
             let mut worker = self.workers[&name].clone();
@@ -574,9 +576,19 @@ impl Pool<'_> {
                 &name,
                 &mut worker,
                 now,
-                queued == 0 && active > minimum,
-                queued > 0 || active < minimum,
+                if idle_scale_down {
+                    idle_drain_budget > 0
+                } else {
+                    queued == 0 && active > minimum
+                },
+                (!idle_scale_down && queued > 0) || active < minimum,
             )? {
+                if idle_scale_down
+                    && self.workers[&name]["draining"] != true
+                    && worker["draining"] == true
+                {
+                    idle_drain_budget = idle_drain_budget.saturating_sub(1);
+                }
                 self.workers.insert(name, worker);
             } else {
                 self.workers.remove(&name);
