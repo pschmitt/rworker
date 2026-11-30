@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Rotate Circus pool workers after five days once their jobs have cleared.
+
 - Recycle idle Circus pool workers with less than 5 GiB free on the writable Nix store, even when builds are queued.
 
 - Count draining cloud workers toward the pool's VM limit until they are deleted.

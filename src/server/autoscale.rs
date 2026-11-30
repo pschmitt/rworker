@@ -755,8 +755,11 @@ impl Pool<'_> {
         .map_or(true, |output| {
             !output.status.success() || !String::from_utf8_lossy(&output.stdout).trim().is_empty()
         });
+        let circus = cfg["demand"]["source"] == "circus";
+        let expired = circus && pool_worker_expired(now, worker["created"].as_f64());
         let low_disk = !busy
-            && cfg["demand"]["source"] == "circus"
+            && circus
+            && !expired
             && worker_ssh::run(
                 cfg,
                 ip,
@@ -766,11 +769,18 @@ impl Pool<'_> {
                 30,
             )
             .is_ok_and(|output| output.status.success() && low_store_space(&output.stdout));
+        let retire_reason = if expired {
+            Some("five-day lifetime reached")
+        } else if low_disk {
+            Some("low store space")
+        } else {
+            None
+        };
         if worker["draining"] == true {
             // The source keeps assigning jobs to a draining worker.
             match drain(
                 busy,
-                needed && !low_disk,
+                needed && retire_reason.is_none(),
                 now - worker["drainQuietSince"].as_f64().unwrap_or(now),
                 || has_assigned_jobs(cfg, name),
             ) {
@@ -781,12 +791,7 @@ impl Pool<'_> {
                     return Ok(true);
                 }
                 Ok(Drain::Remove) => {
-                    let reason = if low_disk {
-                        "low store space"
-                    } else {
-                        "drained"
-                    };
-                    self.remove(name, &id, worker, reason)?;
+                    self.remove(name, &id, worker, retire_reason.unwrap_or("drained"))?;
                     return Ok(false);
                 }
                 Ok(Drain::Cancel) => {
@@ -806,7 +811,7 @@ impl Pool<'_> {
         let state = if busy {
             worker["lastBusy"] = json!(now);
             "busy"
-        } else if low_disk
+        } else if retire_reason.is_some()
             || (may_drain
                 && now - worker["lastBusy"].as_f64().unwrap_or(now)
                     > count(cfg, "idleSeconds")? as f64)
@@ -870,6 +875,11 @@ fn low_store_space(df_output: &[u8]) -> bool {
         .nth(1)
         .and_then(|line| line.trim().parse::<u64>().ok())
         .is_some_and(|free| free < MIN_FREE_BYTES)
+}
+
+fn pool_worker_expired(now: f64, created: Option<f64>) -> bool {
+    const MAX_AGE_SECONDS: f64 = 5.0 * 24.0 * 60.0 * 60.0;
+    created.is_some_and(|created| now - created >= MAX_AGE_SECONDS)
 }
 
 /// What to do with a draining worker. `needed`: builds are queued or the pool
@@ -1023,6 +1033,13 @@ mod tests {
         let mut scale = ScaleUp::default();
         assert!(!scale.decide(&capacity, 0.0, 2, 0, 1, false));
         assert!(scale.decide(&capacity, 30.0, 2, 0, 0, false));
+    }
+
+    #[test]
+    fn pool_worker_expires_at_five_days() {
+        assert!(!pool_worker_expired(431_999.0, Some(0.0)));
+        assert!(pool_worker_expired(432_000.0, Some(0.0)));
+        assert!(!pool_worker_expired(432_000.0, None));
     }
 
     #[test]
