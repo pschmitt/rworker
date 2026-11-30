@@ -33,7 +33,7 @@
               serverModule = self.nixosModules.default;
             };
             rworker-mcp = rworker.mcp;
-            lease-image = pkgs.callPackage ./nix/lease-image.nix { };
+            lease-image = pkgs.callPackage ./nix/lease-image.nix { inherit rworker; };
             client-image = pkgs.callPackage ./nix/client-image.nix { inherit rworker; };
           };
 
@@ -195,13 +195,16 @@
       };
 
       nixosModules = {
-        workerImage = {
-          imports = [
-            ./nix/worker/account.nix
-            ./nix/worker/disk.nix
-            ./nix/worker/image.nix
-          ];
-        };
+        workerImage =
+          { lib, pkgs, ... }:
+          {
+            imports = [
+              ./nix/worker/account.nix
+              ./nix/worker/disk.nix
+              ./nix/worker/image.nix
+            ];
+            rworker.worker.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          };
 
         workerImageOpenStack = {
           imports = [

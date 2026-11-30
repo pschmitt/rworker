@@ -16,3 +16,6 @@ than 30 seconds or kept for another user, it asks the workers itself;
 Watch refreshes as soon as the controller reports a job event, and at least
 every 5 seconds by default. Press q to quit or another key to refresh
 immediately. --json --watch emits one JSON array per refresh.
+
+--local works on this machine's own jobs instead of a worker's and takes
+no WORKER argument, for example on a worker itself.

@@ -15,3 +15,6 @@ process to wait for: wait returns at once.
 
 --json prints one object with worker, job, state, exit_code, timed_out and
 log, and exits with 0 whatever the job's status.
+
+--local works on this machine's own jobs instead of a worker's and takes
+no WORKER argument, for example on a worker itself.

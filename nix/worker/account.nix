@@ -33,6 +33,15 @@ in
         group.
       '';
     };
+    package = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        The rworker client to install on the worker, so that jobs can be
+        inspected and awaited on the worker itself (`rworker --local wait`).
+        `nixosModules.workerImage` sets this flake's package; null leaves it out.
+      '';
+    };
     jobMembers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -62,6 +71,8 @@ in
     # Through PAM, so SSH command sessions (`bash -s` of the job tools) have it
     # too, not only login shells.
     environment.sessionVariables.RWORKER_JOBS_DIR = cfg.jobsDirectory;
+
+    environment.systemPackages = lib.optional (cfg.package != null) cfg.package;
 
     nix.settings.trusted-users = [ cfg.user ];
   };

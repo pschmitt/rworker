@@ -5,6 +5,10 @@ Usage: __ME__ ACTION [ARGS] [-j|--json]
 -j, --json prints JSON instead of the human-readable output; every action
 but ssh takes it (scripts and the MCP server use it).
 
+--local runs start, jobs, ps, logs, wait and register on this machine's job
+directory instead of on a worker, without the worker argument (also
+RWORKER_LOCAL=1). On a worker, `rworker --local wait` waits for its own jobs.
+
 Subcommands accept unique prefixes. ls, nodes and instances are aliases
 for machines. info aliases inspect and flavors aliases profiles.
 

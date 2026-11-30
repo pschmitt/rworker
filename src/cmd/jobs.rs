@@ -16,7 +16,14 @@ use std::time::{Duration, Instant};
 
 pub const JOBS_SH: &str = include_str!("../jobs.sh");
 
-/// The ssh command that runs the job manager's ACTION on WORKER.
+/// Whether the job manager runs on this machine (`--local`, or
+/// `RWORKER_LOCAL=1`) instead of on a worker over SSH.
+pub fn is_local() -> bool {
+    crate::ctx::env("RWORKER_LOCAL") == "1"
+}
+
+/// The ssh command that runs the job manager's ACTION on WORKER, or the
+/// local shell that runs it with `--local`.
 pub(super) fn jobs_command(ctx: &Ctx, args: &[String]) -> R<Command> {
     // `shift 2 || return 2`
     if args.len() < 2 {
@@ -33,6 +40,11 @@ pub(super) fn jobs_command(ctx: &Ctx, args: &[String]) -> R<Command> {
     }
     let mut words = vec![action.clone()];
     words.extend(rest);
+    if is_local() {
+        let mut cmd = Command::new("bash");
+        cmd.args(["-s", "--"]).args(&words);
+        return Ok(cmd);
+    }
     let remote = format!(
         "bash -s --{}",
         words
@@ -1253,10 +1265,19 @@ pub fn cmd_ps(ctx: &Ctx, args: &[String]) -> R {
             }
         }
     }
-    let out = state::remote_ls(ctx)?;
-    let list = state::parse(ctx, &out)?;
-    let all = state::items(ctx, &list)?;
-    let workers: Vec<(String, String)> = if target.is_empty() {
+    let list = if is_local() {
+        Value::Null
+    } else {
+        state::parse(ctx, &state::remote_ls(ctx)?)?
+    };
+    let all = if is_local() {
+        Vec::new()
+    } else {
+        state::items(ctx, &list)?
+    };
+    let workers: Vec<(String, String)> = if is_local() {
+        vec![(target.clone(), "local".to_string())]
+    } else if target.is_empty() {
         all.iter()
             .map(|w| (jq::tsv(get(w, "name")), jq::tsv(get(w, "kind"))))
             .collect()

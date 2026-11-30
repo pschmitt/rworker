@@ -14,6 +14,7 @@
   procps,
   python3,
   rsync,
+  rworker,
   util-linux,
 }:
 dockerTools.buildLayeredImage {
@@ -37,6 +38,8 @@ dockerTools.buildLayeredImage {
     procps
     python3
     rsync
+    # `rworker --local` for the lease's own jobs.
+    rworker
   ];
   extraCommands = ''
     mkdir -p etc/nix etc/ssh etc/ssl/certs etc/rworker home/rworker root tmp var/empty usr/sbin

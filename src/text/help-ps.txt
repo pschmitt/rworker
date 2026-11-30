@@ -1,2 +1,5 @@
 Usage: __ME__ ps [WORKER] [--long]
   --long shows full command lines, including arguments
+
+--local works on this machine's own jobs instead of a worker's and takes
+no WORKER argument, for example on a worker itself.

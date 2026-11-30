@@ -10,3 +10,6 @@ pass --topic.
 
 --wait retries until the worker accepts SSH; optional SECONDS sets a timeout.
 Without a timeout, interrupt it with Ctrl-C.
+
+--local works on this machine's own jobs instead of a worker's and takes
+no WORKER argument, for example on a worker itself.

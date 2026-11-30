@@ -52,6 +52,9 @@ pub const ACTIONS: &[&str] = &[
     "tui",
 ];
 
+/// The job manager actions that `--local` runs on this machine.
+const LOCAL_ACTIONS: &[&str] = &["start", "jobs", "ps", "logs", "wait", "register"];
+
 const ALIASES: &[(&str, &str)] = &[
     ("ls", "machines"),
     ("nodes", "machines"),
@@ -301,6 +304,7 @@ fn dispatch(ctx: &Ctx, action: &str, args: &[String]) -> R {
 struct Options {
     args: Vec<String>,
     json: bool,
+    local: bool,
     help: bool,
     remove_after_ssh: bool,
     create: bool,
@@ -340,6 +344,7 @@ fn normalize_options(action: &str, args: &[String]) -> Options {
     let mut options = Options {
         args: Vec::with_capacity(args.len()),
         json: false,
+        local: false,
         help: false,
         remove_after_ssh: false,
         create,
@@ -391,6 +396,7 @@ fn normalize_options(action: &str, args: &[String]) -> Options {
             match name.as_str() {
                 "-h" | "--help" => options.help = true,
                 "-j" | "--json" => options.json = true,
+                "--local" => options.local = true,
                 "--rm" if action == "ssh" => options.remove_after_ssh = true,
                 "--create" if create => {}
                 _ => options.args.push(name),
@@ -408,6 +414,13 @@ fn normalize_options(action: &str, args: &[String]) -> Options {
 }
 
 fn run(ctx: &Ctx, argv: &[String]) -> R {
+    if let [first, rest @ ..] = argv
+        && first == "--local"
+    {
+        // SAFETY: as for the action's --local below, before any thread starts.
+        unsafe { std::env::set_var("RWORKER_LOCAL", "1") };
+        return run(ctx, rest);
+    }
     let raw = argv.first().map_or("", String::as_str);
     let action = resolve_action(raw).map_err(|matches| {
         ctx.err(&format!("Ambiguous action {raw}: {}", matches.join(", ")));
@@ -508,6 +521,7 @@ fn run(ctx: &Ctx, argv: &[String]) -> R {
     let Options {
         mut args,
         json,
+        local,
         help: show_help,
         remove_after_ssh,
         create,
@@ -529,6 +543,23 @@ fn run(ctx: &Ctx, argv: &[String]) -> R {
     if remove_after_ssh {
         ctx.err("--rm requires ssh --create");
         return Err(Fail(2));
+    }
+    if local {
+        // SAFETY: no other thread runs yet; the job pollers and child
+        // processes (`logs -f`) read it from the environment.
+        unsafe { std::env::set_var("RWORKER_LOCAL", "1") };
+    }
+    if cmd::jobs::is_local() {
+        if !LOCAL_ACTIONS.contains(&action) {
+            ctx.err("--local works with start, jobs, ps, logs, wait and register");
+            return Err(Fail(2));
+        }
+        // This machine stands in for the worker argument.
+        args.insert(0, ctx.hostname.clone());
+        if action == "logs" {
+            args.push("--plain".to_string());
+        }
+        return dispatch(ctx, action, &args);
     }
     args = resolve_args(ctx, action, &args)?;
     dispatch(ctx, action, &args)

@@ -133,6 +133,11 @@ flag ssh -l=user log in as this user (like ssh -l)
 flag ssh -i=file log in with this private key file (like ssh -i)
 flag ssh --identity=file long form of -i
 flag machines --fresh wait for a fresh inventory snapshot
+flag start --local run on this machine's job directory instead of a worker (no worker argument)
+flag jobs --local run on this machine's job directory instead of a worker (no worker argument)
+flag ps --local run on this machine's job directory instead of a worker (no worker argument)
+flag logs --local run on this machine's job directory instead of a worker (no worker argument)
+flag wait --local run on this machine's job directory instead of a worker (no worker argument)
 flag wait --timeout=duration give up after this long (seconds, 90m or 1h30m; exit 124)
 flag wait -t=duration short for --timeout
 flag wait --lines=count log lines to show when the job ends (default 40, 0 for none)

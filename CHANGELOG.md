@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Add `--local` (or `RWORKER_LOCAL=1`) to `start`, `jobs`, `ps`, `logs`, `wait` and `register`: run the job manager on this machine instead of a worker over SSH, for example on a worker itself.
+
 - Add `rworker wait WORKER [JOB]` and the MCP `wait` tool: block until a job ends, show its last log lines and exit with its status, instead of polling `jobs` or `logs`.
 
 - On phones, the web console's command palette keeps its height while you type, so the search box no longer jumps when the number of results changes.

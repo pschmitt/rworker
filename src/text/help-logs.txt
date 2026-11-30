@@ -25,3 +25,6 @@ matches of an expression. Saved logs are kept verbatim.
 expression and highlights the matches, keeping the lines' own colors such
 as the worker/job prefixes. Repeat it to show lines matching any of them;
 it works with --follow too, e.g. `__ME__ logs -f -g error -g warning`.
+
+--local works on this machine's own jobs instead of a worker's and takes
+no WORKER argument, for example on a worker itself.
