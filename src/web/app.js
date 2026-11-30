@@ -3080,6 +3080,7 @@ function renderPalette() {
   list.replaceChildren();
   if (!palette.items.length) {
     list.append(el("div", "palette-empty", "Nothing matches. Try a worker name, “ssh”, “extend 1h” or “new”."));
+    holdPaletteHeight();
     return;
   }
   let section = "";
@@ -3091,6 +3092,17 @@ function renderPalette() {
     list.append(itemNode(item, index));
   });
   highlightPalette();
+  holdPaletteHeight();
+}
+
+// Phones: the palette is a bottom sheet sized to its content, so a shorter
+// result list would move the sheet's top edge and the search box with it.
+// While it is open, the sheet keeps the tallest height it has had.
+const phone = matchMedia("(max-width: 760px)");
+function holdPaletteHeight() {
+  const sheet = $("palette");
+  if (!sheet.open || !phone.matches) return;
+  sheet.style.minHeight = `min(${sheet.offsetHeight}px, 92dvh)`;
 }
 
 function highlightPalette() {
@@ -3115,6 +3127,7 @@ function openPalette() {
   $("palette-input").value = "";
   renderPalette();
   $("palette").showModal();
+  holdPaletteHeight();
   $("palette-input").focus();
 }
 
@@ -3169,6 +3182,7 @@ $("palette-input").addEventListener("keydown", (event) => {
   if (event.key === "ArrowUp") { event.preventDefault(); palette.active = Math.max(0, palette.active - 1); highlightPalette(); }
   if (event.key === "Enter") { event.preventDefault(); runPalette(palette.active); }
 });
+$("palette").addEventListener("close", () => { $("palette").style.minHeight = ""; });
 $("palette").addEventListener("click", (event) => { if (event.target === $("palette")) $("palette").close(); });
 
 // Settings and shortcut help

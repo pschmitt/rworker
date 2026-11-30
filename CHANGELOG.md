@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- On phones, the web console's command palette keeps its height while you type, so the search box no longer jumps when the number of results changes.
+
 - Scale down idle Circus workers even while builds are pending, after checking for assigned jobs.
 
 - Rotate Circus pool workers after five days once their jobs have cleared.
