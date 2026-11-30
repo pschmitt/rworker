@@ -1,4 +1,8 @@
 <div align="center">
+<p align="center">
+  <a href="https://build.brkn.lol/badge/rworker"><img src="https://build.brkn.lol/badge/rworker.svg" alt="circus"></a>
+</p>
+
   <h1>
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/rworker-dark.svg">
