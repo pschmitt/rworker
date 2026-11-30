@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const JOBS_SH: &str = include_str!("../jobs.sh");
 
@@ -66,6 +67,111 @@ pub fn cmd_start(ctx: &Ctx, args: &[String]) -> R {
     let mut remote = vec!["start".to_string()];
     remote.extend_from_slice(&args);
     jobs_remote(ctx, &remote)
+}
+
+/// The longest one remote `wait` round blocks: a dropped SSH connection
+/// costs at most this much, and the next round picks up where it stopped.
+const WAIT_ROUND_SECS: u64 = 300;
+
+/// `wait WORKER [JOB] [--timeout DURATION] [--lines N]`: block until a job
+/// ends, print its last log lines and exit with its exit status.
+pub fn cmd_wait(ctx: &Ctx, args: &[String]) -> R {
+    let mut worker = None;
+    let mut job: Option<String> = None;
+    let mut timeout = None;
+    let mut lines: u64 = 40;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-t" | "--timeout" => {
+                let Some(seconds) = args.next().and_then(|v| crate::server::duration_seconds(v))
+                else {
+                    ctx.err("Timeout must be seconds or a duration like 90m or 1h30m");
+                    return Err(Fail(2));
+                };
+                timeout = Some(seconds);
+            }
+            "-n" | "--lines" => {
+                let Some(count) = args.next().and_then(|v| v.parse().ok()) else {
+                    ctx.err("Line count must be a whole number");
+                    return Err(Fail(2));
+                };
+                lines = count;
+            }
+            _ if !arg.starts_with('-') && worker.is_none() => worker = Some(arg.clone()),
+            _ if !arg.starts_with('-') && job.is_none() => job = Some(arg.clone()),
+            _ => {
+                crate::help::show(ctx, "wait");
+                return Err(Fail(2));
+            }
+        }
+    }
+    let Some(worker) = worker else {
+        crate::help::show(ctx, "wait");
+        return Err(Fail(2));
+    };
+    let deadline = timeout.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let mut retries = 0;
+    let (name, state) = loop {
+        let remaining = deadline.map(|d| d.saturating_duration_since(Instant::now()).as_secs());
+        let round = remaining
+            .map_or(WAIT_ROUND_SECS, |r| r.min(WAIT_ROUND_SECS))
+            .max(1);
+        let mut request = s(&["wait", &worker]);
+        request.extend(job.clone());
+        request.extend(["--timeout".to_string(), round.to_string()]);
+        match jobs_capture(ctx, &request) {
+            Ok(out) => {
+                retries = 0;
+                let line = out.lines().last().unwrap_or_default();
+                let (name, state) = line.split_once('\t').unwrap_or((line, "unknown"));
+                // Later rounds wait for this job, not for one started since.
+                job = Some(name.to_owned());
+                let expired = deadline.is_some_and(|d| Instant::now() >= d);
+                if state != "running" || expired {
+                    break (name.to_owned(), state.to_owned());
+                }
+            }
+            // SSH itself failed (255): the job keeps running, ask again.
+            Err(Fail(255)) if retries < 5 && !deadline.is_some_and(|d| Instant::now() >= d) => {
+                retries += 1;
+                ctx.err("Lost the connection to the worker; asking again in 5 seconds");
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            Err(fail) => return Err(fail),
+        }
+    };
+    let log = if lines == 0 {
+        String::new()
+    } else {
+        let request = s(&["logs", &worker, &name, "--lines", &lines.to_string()]);
+        // Drop the `==> worker/job <==` header of the job manager.
+        jobs_capture(ctx, &request)
+            .map(|out| out.split_once('\n').map_or("", |(_, rest)| rest).to_owned())
+            .unwrap_or_default()
+    };
+    let exit_code = state
+        .strip_prefix("exit ")
+        .and_then(|code| code.trim().parse::<i32>().ok());
+    let timed_out = state == "running";
+    if ctx.json.get() {
+        let record = serde_json::json!({
+            "worker": worker, "job": name, "state": state, "exit_code": exit_code,
+            "timed_out": timed_out, "log": log,
+        });
+        crate::ctx::json_out(ctx, &record.to_string());
+        return Ok(());
+    }
+    if !log.is_empty() {
+        outln(&log);
+    }
+    ctx.err(&format!("{worker}/{name}: {state}"));
+    match (exit_code, state.as_str()) {
+        (Some(code), _) => crate::ctx::status(code),
+        (None, "running") => Err(Fail(124)),
+        (None, "registered") => Ok(()),
+        _ => Err(Fail(1)),
+    }
 }
 
 /// `$(cmd_jobs_remote ...)`.
@@ -1366,6 +1472,7 @@ mod tests {
                 .args(["-c", JOBS_SH, "--"])
                 .args(args)
                 .env("HOME", &home)
+                .env("RWORKER_JOBS_DIR", home.join("jobs"))
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{args:?}");
@@ -1384,6 +1491,31 @@ mod tests {
             .map(|line| JobSnapshot::fields(line).unwrap()[3])
             .collect();
         assert_eq!(topics, ["one two", "", "a log", ""]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn job_manager_waits_for_jobs() {
+        let home = std::env::temp_dir().join(format!("rworker-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let manager = |args: &[&str]| {
+            let out = Command::new("bash")
+                .args(["-c", JOBS_SH, "--"])
+                .args(args)
+                .env("HOME", &home)
+                .env("RWORKER_JOBS_DIR", home.join("jobs"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        manager(&["start", "--name", "quick", "--", "exit 3"]);
+        assert_eq!(manager(&["wait", "quick"]), "quick\texit 3\n");
+        manager(&["start", "--name", "slow", "--", "sleep 30"]);
+        // Without a job, wait takes the newest one; the timeout leaves it running.
+        assert_eq!(manager(&["wait", "--timeout", "1"]), "slow\trunning\n");
+        let pid = std::fs::read_to_string(home.join("jobs/slow/pid")).unwrap();
+        crate::cmd::jobs::kill_tree(pid.trim().parse().unwrap());
         std::fs::remove_dir_all(home).unwrap();
     }
 

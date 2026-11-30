@@ -2,6 +2,7 @@ action start start a registered job
 action jobs list registered jobs
 action ps show processes of running jobs
 action logs show job logs on one or all workers
+action wait wait until a job ends, show its last log lines, exit with its status
 action events list retained worker and job lifecycle events
 action up create a worker and wait until it is ready
 action image build or upload worker disk images
@@ -132,6 +133,10 @@ flag ssh -l=user log in as this user (like ssh -l)
 flag ssh -i=file log in with this private key file (like ssh -i)
 flag ssh --identity=file long form of -i
 flag machines --fresh wait for a fresh inventory snapshot
+flag wait --timeout=duration give up after this long (seconds, 90m or 1h30m; exit 124)
+flag wait -t=duration short for --timeout
+flag wait --lines=count log lines to show when the job ends (default 40, 0 for none)
+flag wait -n=count short for --lines
 flag jobs --watch redraw the jobs list in place
 flag jobs --fresh poll every worker instead of reading the control host's job cache
 flag jobs -w short for --watch
@@ -186,7 +191,7 @@ values agent-re claude codex agy opencode gemini copilot shell nixbot
 values user rworker pschmitt nix-remote-builder
 values interval 2 5 10 30
 dynamic profile topic topic-re agent agent-re id id-re
-worker down extend topic claim ssh sync prune inspect start jobs ps logs
+worker down extend topic claim ssh sync prune inspect start jobs ps logs wait
 global --json force JSON output
 global -j short for --json
 flag image --flake=installable build a Nix worker image

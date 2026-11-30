@@ -107,6 +107,65 @@ RUN_JOB
       printf '%s\t%s\t%s\t%s\n' "${dir##*/}" "$state" "$(cat "$dir/started")" "$topic"
     done
     ;;
+  wait)
+    # Block until JOB (default: the newest job) ends or SECONDS pass, then
+    # print `JOB<TAB>STATE` with the state as `jobs` reports it.
+    job=""
+    timeout=0
+    while [[ $# -gt 0 ]]
+    do
+      case "$1" in
+        --timeout) timeout=$2; shift 2 ;;
+        *) [[ -z "$job" ]] || { printf 'usage: wait [JOB] [--timeout SECONDS]\n' >&2; exit 2; }; job=$1; shift ;;
+      esac
+    done
+    [[ "$timeout" =~ ^[0-9]+$ ]] || { printf 'invalid timeout\n' >&2; exit 2; }
+    if [[ -z "$job" ]]
+    then
+      newest=""
+      for dir in "$root"/*
+      do
+        [[ -f "$dir/started" ]] || continue
+        started=$(cat "$dir/started")
+        if [[ -z "$newest" || "$started" > "$newest_started" || ( "$started" == "$newest_started" && "$dir" -nt "$newest" ) ]]
+        then
+          newest=$dir
+          newest_started=$started
+        fi
+      done
+      [[ -n "$newest" ]] || { printf 'no jobs on this worker\n' >&2; exit 1; }
+      job=${newest##*/}
+    fi
+    valid "$job" || { printf 'invalid job name\n' >&2; exit 2; }
+    dir="$root/$job"
+    [[ -d "$dir" ]] || { printf 'unknown job\n' >&2; exit 1; }
+    deadline=$((SECONDS + timeout))
+    while :
+    do
+      if [[ -f "$dir/exit" ]]
+      then
+        state="exit $(cat "$dir/exit")"
+      elif [[ ! -f "$dir/pid" ]]
+      then
+        # A registered log file: rworker cannot tell when its writer ends.
+        state=registered
+      elif ! kill -0 "$(cat "$dir/pid")" 2>/dev/null
+      then
+        # The runner writes the exit file right after the command ends.
+        sleep 1
+        if [[ -f "$dir/exit" ]]; then continue; fi
+        state=unknown
+      elif [[ "$timeout" -gt 0 && "$SECONDS" -ge "$deadline" ]]
+      then
+        state=running
+      else
+        sleep 1
+        continue
+      fi
+      break
+    done
+    printf '%s\t%s\n' "$job" "$state"
+    ;;
   ps)
     if [[ "${1:-}" == --long && $# -eq 1 ]]
     then

@@ -366,7 +366,7 @@ fn validate_args(action: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn duration_seconds(value: &str) -> Option<u64> {
+pub(crate) fn duration_seconds(value: &str) -> Option<u64> {
     fn digits(value: &str) -> Option<u64> {
         if value.bytes().all(|byte| byte.is_ascii_digit()) {
             value.parse().ok()

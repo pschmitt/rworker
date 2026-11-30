@@ -28,6 +28,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("jobs", include_str!("text/help-jobs.txt")),
     ("ps", include_str!("text/help-ps.txt")),
     ("logs", include_str!("text/help-logs.txt")),
+    ("wait", include_str!("text/help-wait.txt")),
     ("events", include_str!("text/help-events.txt")),
     ("profiles", include_str!("text/help-profiles.txt")),
     ("server", include_str!("text/help-server.txt")),

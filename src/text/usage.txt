@@ -17,6 +17,8 @@ Actions:
        [--topic REGEX] [--agent REGEX]
                        show logs; follow includes lifecycle events and a worker
                        count status line (every 5 min, once when none) by default
+  wait NAME [JOB] [--timeout 30m] [--lines N]
+                       wait until a job ends; exit with its status
   events [-w|--watch] [--topic REGEX] [--agent REGEX]
                        list and follow worker and job lifecycle events
   profiles [NAME] [-o wide]

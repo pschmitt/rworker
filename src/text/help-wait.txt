@@ -1,0 +1,17 @@
+Usage: __ME__ wait WORKER [JOB] [-t|--timeout DURATION] [-n|--lines N] [--json]
+
+Wait until a registered job ends, print its last log lines (40 by default,
+--lines 0 for none) and exit with the job's exit status. Without JOB, wait
+for the newest job on the worker. Use this instead of polling jobs or logs
+in a loop.
+
+--timeout gives up after a while (seconds, or a duration such as 90m or
+1h30m); the job keeps running and wait exits with 124. Without it, wait
+blocks until the job ends. A dropped SSH connection is retried.
+
+A job whose state cannot be known (its runner died without writing an exit
+status) exits with 1. A registered log file (setup register-log-file) has no
+process to wait for: wait returns at once.
+
+--json prints one object with worker, job, state, exit_code, timed_out and
+log, and exits with 0 whatever the job's status.

@@ -411,7 +411,9 @@ def exec_ephemeral(
 @mcp.tool()
 def start(name: str, command: str, session: str | None = None,
           workdir: str | None = None, topic: str | None = None) -> str:
-    """Start a registered job. Returns its ID for jobs() and logs().
+    """Start a registered job. Returns its ID for wait(), jobs() and logs().
+
+    To block until it ends, call wait() with that ID, not a polling loop.
 
     session optionally names the job; omit it to generate a unique ID.
     topic: ALWAYS set it - a few words on what this job is for ("cargo test");
@@ -505,6 +507,27 @@ def logs(name: str | None = None, session: str | None = None,
     if no_events or quiet:
         raise ToolError("no_events and quiet require follow_seconds")
     return tail(run(*argv, timeout=60))[0]
+
+
+@mcp.tool()
+def wait(name: str, session: str | None = None, timeout_seconds: int = 600,
+         lines: int = 40) -> dict:
+    """Wait until a job ends and return its state, exit_code and last log lines.
+
+    Use this instead of polling jobs() or logs() in a loop, or a sleep/grep
+    loop in a shell. session is the job ID from start(); omit it to wait for
+    the newest job on the worker. timeout_seconds (1–3600) bounds this call
+    only: when it passes the job keeps running and the result has
+    timed_out true; call wait again to keep waiting. exit_code is null
+    unless the job ended with a status.
+    """
+    if not 1 <= timeout_seconds <= 3600 or not 0 <= lines <= 1000:
+        raise ToolError("wait requires timeout_seconds 1–3600 and lines 0–1000")
+    argv = ["wait", name, *([session] if session else []),
+            "--timeout", str(timeout_seconds), "--lines", str(lines), "--json"]
+    result = json.loads(run(*argv, timeout=timeout_seconds + 120))
+    result["log"], result["truncated"] = tail(result.get("log", ""))
+    return result
 
 
 @mcp.tool()
