@@ -755,11 +755,22 @@ impl Pool<'_> {
         .map_or(true, |output| {
             !output.status.success() || !String::from_utf8_lossy(&output.stdout).trim().is_empty()
         });
+        let low_disk = !busy
+            && cfg["demand"]["source"] == "circus"
+            && worker_ssh::run(
+                cfg,
+                ip,
+                setting(worker, "hostKey")?,
+                "df -B1 --output=avail /nix/.rw-store",
+                None,
+                30,
+            )
+            .is_ok_and(|output| output.status.success() && low_store_space(&output.stdout));
         if worker["draining"] == true {
             // The source keeps assigning jobs to a draining worker.
             match drain(
                 busy,
-                needed,
+                needed && !low_disk,
                 now - worker["drainQuietSince"].as_f64().unwrap_or(now),
                 || has_assigned_jobs(cfg, name),
             ) {
@@ -770,7 +781,12 @@ impl Pool<'_> {
                     return Ok(true);
                 }
                 Ok(Drain::Remove) => {
-                    self.remove(name, &id, worker, "drained")?;
+                    let reason = if low_disk {
+                        "low store space"
+                    } else {
+                        "drained"
+                    };
+                    self.remove(name, &id, worker, reason)?;
                     return Ok(false);
                 }
                 Ok(Drain::Cancel) => {
@@ -790,8 +806,10 @@ impl Pool<'_> {
         let state = if busy {
             worker["lastBusy"] = json!(now);
             "busy"
-        } else if may_drain
-            && now - worker["lastBusy"].as_f64().unwrap_or(now) > count(cfg, "idleSeconds")? as f64
+        } else if low_disk
+            || (may_drain
+                && now - worker["lastBusy"].as_f64().unwrap_or(now)
+                    > count(cfg, "idleSeconds")? as f64)
         {
             worker["draining"] = json!(true);
             worker["drainQuietSince"] = json!(now);
@@ -843,6 +861,15 @@ enum Drain {
     Wait,
     Cancel,
     Remove,
+}
+
+fn low_store_space(df_output: &[u8]) -> bool {
+    const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+    String::from_utf8_lossy(df_output)
+        .lines()
+        .nth(1)
+        .and_then(|line| line.trim().parse::<u64>().ok())
+        .is_some_and(|free| free < MIN_FREE_BYTES)
 }
 
 /// What to do with a draining worker. `needed`: builds are queued or the pool
@@ -996,6 +1023,13 @@ mod tests {
         let mut scale = ScaleUp::default();
         assert!(!scale.decide(&capacity, 0.0, 2, 0, 1, false));
         assert!(scale.decide(&capacity, 30.0, 2, 0, 0, false));
+    }
+
+    #[test]
+    fn detects_low_writable_store_space() {
+        assert!(low_store_space(b"       Avail\n           0\n"));
+        assert!(!low_store_space(b"       Avail\n  5368709120\n"));
+        assert!(!low_store_space(b"unavailable\n"));
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Recycle idle Circus pool workers with less than 5 GiB free on the writable Nix store, even when builds are queued.
+
 - Count draining cloud workers toward the pool's VM limit until they are deleted.
 
 - Complete structured log and worker-list filter names and cached values in Bash and Zsh.
