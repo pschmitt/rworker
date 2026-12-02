@@ -17,8 +17,10 @@ cache credentials as sensitive; use role names and placeholders
   submodule, a submodule bump there. Both need a Home Assistant restart. A
   controller deploy alone does not update the integration.
 - Validate with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test`, `cargo deny check` and `nix flake check` (on a build host,
-  not locally). Automated tests use fake providers and never create
+  `cargo test`, `cargo deny check` and
+  `nix flake check --option allow-import-from-derivation true` (on a build
+  host, not locally). The `hydraJobs` output imports from a derivation, so a
+  plain `nix flake check` stops there before building the checks. Automated tests use fake providers and never create
   real workers; testing a change end to end on real workers is fine, as long
   as they are deleted afterwards.
 - Before changing GitHub Actions, check whether
