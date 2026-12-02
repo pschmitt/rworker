@@ -32,7 +32,8 @@ remote builds.
 - **Pinned host keys**: each worker's SSH host key is recorded at creation
   and pinned by worker name (`HostKeyAlias`), never trusted on first use.
 - **Two overlays**: workers join NetBird and Tailscale; the client probes
-  both addresses and uses the one that answers.
+  both addresses and uses the one that answers. See
+  [Overlay networks](docs/overlays.md).
 - **Background jobs**: `start`, `jobs`, `logs` (`-f` follows every worker,
   with lifecycle events) and `ps`, through a small job manager on the worker.
 - **Nix builders**: `setup nix-builder` prints a `--builders` line for a
@@ -97,6 +98,7 @@ rworker down "$w"                                    # delete it
 | [Nix](docs/nix.md) | Flake outputs, overlay options, the web console and MCP server |
 | [On-demand Nix builders](docs/nix-builders.md) | Gateway, machines entry and worker leases |
 | [Worker images](docs/images.md) | Building, uploading and booting worker images |
+| [Overlay networks](docs/overlays.md) | NetBird and Tailscale settings of the controller |
 | [Home Assistant](docs/home-assistant.md) | Integration setup, entities, diagnostics and actions |
 | [Development](docs/development.md) | Building and testing |
 | [Changelog](CHANGELOG.md) | Release notes |

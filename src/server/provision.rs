@@ -212,6 +212,12 @@ pub(super) fn create(
         );
         if let Ok((key_id, key)) = &netbird_key {
             data.insert("netbird_setup_key".into(), Value::String(key.clone()));
+            if let Some(url) = cfg["netbirdManagementUrl"]
+                .as_str()
+                .filter(|url| !url.is_empty())
+            {
+                data.insert("netbird_management_url".into(), Value::String(url.into()));
+            }
             metadata.insert("setup_key_id".into(), Value::String(key_id.clone()));
         }
         if let Some(client) = &mut tailscale {

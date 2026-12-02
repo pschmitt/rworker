@@ -137,6 +137,30 @@
                   python3 tests/mcp/test-rworker-mcp.py
                   touch $out
                 '';
+            # The worker image's controller units build (and their scripts
+            # pass shellcheck).
+            worker-control =
+              let
+                worker = nixpkgs.lib.nixosSystem {
+                  modules = [
+                    self.nixosModules.workerImageOpenStack
+                    {
+                      nixpkgs.hostPlatform = system;
+                      system.stateVersion = "26.11";
+                    }
+                  ];
+                };
+                units = map (name: worker.config.systemd.units."${name}.service".unit) [
+                  "rworker-bootstrap"
+                  "rworker-announce-host-key"
+                  "rworker-netbird-up"
+                  "rworker-tailscale-up"
+                ];
+              in
+              pkgs.runCommand "rworker-worker-control-check" { } ''
+                ${pkgs.lib.concatMapStringsSep "\n" (unit: "test -e ${unit}") units}
+                touch $out
+              '';
           };
 
           formatter = pkgs.nixfmt;
@@ -206,9 +230,14 @@
             rworker.worker.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           };
 
+        # Joins a worker image to an rworker controller: name, login keys and
+        # host key from OpenStack, NetBird and Tailscale with one-time keys.
+        workerControl = ./nix/worker/control.nix;
+
         workerImageOpenStack = {
           imports = [
             self.nixosModules.workerImage
+            self.nixosModules.workerControl
             ./nix/worker/standalone.nix
           ];
         };

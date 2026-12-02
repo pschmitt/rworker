@@ -68,5 +68,34 @@ provisioning and network configuration. The image is available at
 `config.image.repart.image`.
 
 Import `inputs.rworker.nixosModules.workerImageOpenStack` to include the
-standalone cloud-init and SSH defaults. Set `system.stateVersion` in your host
-configuration. Keep site-specific settings in your own flake.
+standalone cloud-init and SSH defaults and `workerControl` (below). Set
+`system.stateVersion` in your host configuration. Keep site-specific settings
+in your own flake.
+
+## Join the rworker controller
+
+`inputs.rworker.nixosModules.workerControl` makes an image usable with the
+controller (`rworker up`, the autoscaler). `workerImageOpenStack` includes
+it. At boot the worker:
+
+- takes its OpenStack name as hostname and writes its metadata to
+  `/run/rworker/metadata.json` (`rworker-bootstrap`);
+- authorizes the creator's SSH keys from the user-data for the `rworker`
+  login (`/run/ssh-authorized-keys/rworker`);
+- prints its SSH host key to the serial console, where the controller reads
+  and pins it (`rworker-announce-host-key`);
+- joins NetBird and Tailscale with the one-time, ephemeral keys the
+  controller puts into the user-data (`rworker-netbird-up`,
+  `rworker-tailscale-up`). The two joins are independent. A missing key
+  skips that overlay.
+
+SSH is opened on the overlay interfaces. Disable an overlay you do not use
+with `rworker.worker.control.netbird.enable = false` or
+`rworker.worker.control.tailscale.enable = false`. The other options are
+`rworker.worker.control.metadataUrl`, `netbird.clientName`, `netbird.port`
+and `tailscale.extraUpFlags`. The image carries no secrets. Each key arrives
+in the user-data and is deleted from the worker once used.
+
+For a self-hosted NetBird, set `netbirdManagementUrl` in the controller's
+runtime JSON. The controller passes it to the worker, which then joins with
+`--management-url`.
