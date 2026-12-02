@@ -684,6 +684,10 @@ enum Action {
         agent_id: Option<String>,
         #[serde(default)]
         ssh_key: Option<String>,
+        #[serde(default)]
+        netbird_groups: Vec<String>,
+        #[serde(default)]
+        tailscale_tags: Vec<String>,
     },
     Extend {
         worker: String,
@@ -747,6 +751,19 @@ fn topic(value: &str) -> Result<&str, Failure> {
     }
 }
 
+/// A NetBird group name: printable, at most 128 bytes, no leading dash.
+fn overlay_name(value: &str) -> Result<&str, Failure> {
+    if !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('-')
+        && !value.chars().any(char::is_control)
+    {
+        Ok(value)
+    } else {
+        Err(BAD_REQUEST)
+    }
+}
+
 impl Action {
     fn command(&self) -> Result<(Vec<String>, u16), Failure> {
         let args = match self {
@@ -760,6 +777,8 @@ impl Action {
                 no_niks3_token,
                 agent_id,
                 ssh_key,
+                netbird_groups,
+                tailscale_tags,
             } => {
                 let ci = crate::github_profiles::from_name(profile).is_some();
                 if ci
@@ -767,7 +786,9 @@ impl Action {
                         || disk.is_some()
                         || *scratch
                         || *no_niks3_token
-                        || agent_id.is_some())
+                        || agent_id.is_some()
+                        || !netbird_groups.is_empty()
+                        || !tailscale_tags.is_empty())
                 {
                     return Err(BAD_REQUEST);
                 }
@@ -817,6 +838,19 @@ impl Action {
                         }
                         args.extend(["--extra-ssh-key".into(), key.into()]);
                     }
+                }
+                // The controller checks them against the profile.
+                for group in netbird_groups {
+                    args.extend(words(&["--netbird-group", overlay_name(group)?]));
+                }
+                for tag in tailscale_tags {
+                    let valid = tag
+                        .strip_prefix("tag:")
+                        .is_some_and(|rest| name(rest).is_ok());
+                    if !valid {
+                        return Err(BAD_REQUEST);
+                    }
+                    args.extend(words(&["--tailscale-tag", tag]));
                 }
                 return Ok((args, 900));
             }
@@ -1035,6 +1069,50 @@ mod tests {
                 .unwrap()
                 .command()
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn create_passes_overlay_groups_and_tags_to_the_controller() {
+        let input = json!({
+            "action": "create", "profile": "standard", "ttl": "2h", "topic": "",
+            "netbird_groups": ["package mirror"], "tailscale_tags": ["tag:staging"],
+        });
+        let args = serde_json::from_value::<Action>(input.clone())
+            .unwrap()
+            .command()
+            .unwrap()
+            .0;
+        assert!(args.ends_with(&words(&[
+            "--netbird-group",
+            "package mirror",
+            "--tailscale-tag",
+            "tag:staging",
+        ])));
+        for (field, bad) in [
+            ("netbird_groups", json!(["--ssh"])),
+            ("netbird_groups", json!([""])),
+            ("tailscale_tags", json!(["staging"])),
+            ("tailscale_tags", json!(["tag:--x"])),
+        ] {
+            let mut copy = input.clone();
+            copy[field] = bad;
+            assert!(
+                serde_json::from_value::<Action>(copy)
+                    .unwrap()
+                    .command()
+                    .is_err()
+            );
+        }
+        let ci = json!({
+            "action": "create", "profile": "gh-aarch64", "ttl": "2h", "topic": "",
+            "netbird_groups": ["staging"],
+        });
+        assert!(
+            serde_json::from_value::<Action>(ci)
+                .unwrap()
+                .command()
+                .is_err()
         );
     }
 

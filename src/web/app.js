@@ -2845,6 +2845,9 @@ async function form(action, worker, options = {}) {
       field("Topic", "topic", { value: options.topic || "", required: false, placeholder: "What is this worker for?", attrs: { maxlength: "255" } }),
       field("Additional SSH public keys", "ssh_key", { value: options.ssh_key || "", kind: "textarea", required: false, placeholder: "ssh-ed25519 AAAA…", help: "One public key per line." }),
       toggleField("Open SSH when ready", "open_ssh", "The terminal opens once the host key is pinned.", true, "terminal"));
+    // NetBird groups and Tailscale tags the selected profile lets clients add.
+    const overlays = el("fieldset", "field");
+    fields.append(overlays);
     const advanced = el("details", "advanced");
     const overrides = el("div", "grid2",
       field("Flavor override", "flavor", { required: false }),
@@ -2862,6 +2865,18 @@ async function form(action, worker, options = {}) {
       for (const node of advanced.querySelectorAll("input")) node.disabled = ci;
       fields.querySelector("#field-flavor").placeholder = profile?.flavor || "Profile default";
       fields.querySelector("#field-disk").placeholder = profile?.disk ? String(profile.disk) : "Profile default";
+      const offered = [
+        ["netbird_groups", "NetBird group", profile?.netbird_allowed_groups],
+        ["tailscale_tags", "Tailscale tag", profile?.tailscale_allowed_tags],
+      ].flatMap(([key, kind, values]) => (ci ? [] : values || []).map((value) => [key, kind, value]));
+      const toggles = el("div", "list");
+      for (const [key, kind, value] of offered) {
+        const toggle = toggleField(value, key, kind);
+        toggle.querySelector("input").value = value;
+        toggles.append(toggle);
+      }
+      overlays.replaceChildren(el("legend", null, "Network access"), toggles);
+      overlays.hidden = !offered.length;
     };
     list.addEventListener("change", updateProvider);
     updateProvider();
@@ -2897,9 +2912,12 @@ async function form(action, worker, options = {}) {
 }
 
 function collectForm(target) {
-  const data = Object.fromEntries(new FormData(target));
+  const entries = new FormData(target);
+  const data = Object.fromEntries(entries);
   const action = { ...currentAction };
   for (const [key, value] of Object.entries(data)) if (key !== "ttl_custom") action[key] = typeof value === "string" ? value.trim() : value;
+  // Checkbox lists: every checked value, not only the last.
+  for (const key of ["netbird_groups", "tailscale_tags"]) if (entries.has(key)) action[key] = entries.getAll(key);
   if (data.ttl === "custom") action.ttl = String(data.ttl_custom || "").trim();
   return action;
 }

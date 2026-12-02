@@ -435,7 +435,7 @@ fn profiles(settings: &Value) -> io::Result<Vec<Value>> {
             let disk = profile
                 .get("disk")
                 .unwrap_or(required(settings, "adhocVolumeSize")?);
-            Ok(json!({
+            let mut row = json!({
                 "name": name,
                 "default": default == Some(name.as_str())
                     || (settings.get("defaultProfile").is_none() && name == "standard"),
@@ -443,7 +443,26 @@ fn profiles(settings: &Value) -> io::Result<Vec<Value>> {
                 "disk": disk,
                 "arch": profile.get("arch"),
                 "image_tags": profile.get("imageTags").cloned().unwrap_or_else(|| json!([])),
-            }))
+            });
+            // The overlay groups and tags of the profile, and those a client
+            // may add (the creation forms offer them).
+            for (key, overlay, setting) in [
+                ("netbird_groups", "netbird", "groups"),
+                ("netbird_allowed_groups", "netbird", "allowedGroups"),
+                ("tailscale_tags", "tailscale", "tags"),
+                ("tailscale_allowed_tags", "tailscale", "allowedTags"),
+            ] {
+                if profile[overlay][setting]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    row[key] = profile[overlay][setting].clone();
+                }
+            }
+            if profile["overlays"].as_bool() == Some(false) {
+                row["overlays"] = json!(false);
+            }
+            Ok(row)
         })
         .collect::<io::Result<Vec<_>>>()?;
     let gha = &settings["githubActions"];
@@ -576,5 +595,33 @@ mod profile_arch_tests {
         assert_eq!(arch("gh-aarch64"), "aarch64");
         assert_eq!(arch("gh-x86_64"), "x86_64");
         assert_eq!(arch("gl-x86_64"), "x86_64");
+    }
+
+    #[test]
+    fn rows_offer_the_overlay_groups_and_tags_of_a_profile() {
+        let settings = json!({
+            "adhocFlavor": "small", "adhocVolumeSize": 20,
+            "profiles": {
+                "standard": {
+                    "netbird": {"groups": ["builders"], "allowedGroups": ["staging"]},
+                    "tailscale": {"allowedTags": ["tag:staging"], "tags": []},
+                },
+                "private": {"overlays": false},
+            },
+        });
+        let rows = profiles(&settings).unwrap();
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+        assert_eq!(row("standard")["netbird_groups"], json!(["builders"]));
+        assert_eq!(
+            row("standard")["netbird_allowed_groups"],
+            json!(["staging"])
+        );
+        assert_eq!(
+            row("standard")["tailscale_allowed_tags"],
+            json!(["tag:staging"])
+        );
+        assert!(row("standard").get("tailscale_tags").is_none());
+        assert_eq!(row("private")["overlays"], false);
+        assert!(row("private").get("netbird_groups").is_none());
     }
 }

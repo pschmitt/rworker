@@ -3,6 +3,7 @@
 use super::app::split_words;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
@@ -11,22 +12,44 @@ pub(super) enum Field {
     Lifetime,
     Flavor,
     Disk,
+    NetbirdGroups,
+    TailscaleTags,
     AfterCreate,
     ExtraFlags,
     SshKey(usize),
 }
 
-use Field::{AfterCreate, Disk, ExtraFlags, Flavor, Lifetime, Profile, SshKey, Topic};
+use Field::{
+    AfterCreate, Disk, ExtraFlags, Flavor, Lifetime, NetbirdGroups, Profile, SshKey, TailscaleTags,
+    Topic,
+};
 
-const FIELDS: [Field; 7] = [
+const FIELDS: [Field; 9] = [
     Topic,
     Profile,
     Lifetime,
     Flavor,
     Disk,
+    NetbirdGroups,
+    TailscaleTags,
     AfterCreate,
     ExtraFlags,
 ];
+
+/// The profile row's list of what a client may add, for an overlay field.
+fn allowed(profile: Option<&Value>, field: Field) -> Vec<&str> {
+    let key = match field {
+        NetbirdGroups => "netbird_allowed_groups",
+        TailscaleTags => "tailscale_allowed_tags",
+        _ => return Vec::new(),
+    };
+    profile
+        .and_then(|profile| profile[key].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
 
 impl Field {
     pub(super) fn label(self) -> String {
@@ -36,6 +59,8 @@ impl Field {
             Lifetime => "Lifetime".into(),
             Flavor => "Flavor".into(),
             Disk => "Disk (GiB)".into(),
+            NetbirdGroups => "NetBird groups".into(),
+            TailscaleTags => "Tailscale tags".into(),
             AfterCreate => "After create".into(),
             ExtraFlags => "Extra flags".into(),
             SshKey(index) => format!("SSH key {}", index + 1),
@@ -110,6 +135,8 @@ pub(super) struct CreateWorker {
     lifetime: Edit,
     flavor: Edit,
     disk: Edit,
+    netbird_groups: Edit,
+    tailscale_tags: Edit,
     extra: Edit,
     ssh_keys: Vec<Edit>,
 }
@@ -128,6 +155,8 @@ impl CreateWorker {
             lifetime: Edit::default(),
             flavor: Edit::default(),
             disk: Edit::default(),
+            netbird_groups: Edit::default(),
+            tailscale_tags: Edit::default(),
             extra: Edit::default(),
             ssh_keys: vec![Edit::default()],
         }
@@ -153,6 +182,11 @@ impl CreateWorker {
         FIELDS
             .into_iter()
             .filter(|field| !self.forge().is_some() || !matches!(field, Flavor | Disk))
+            // Offered only where the profile allows some.
+            .filter(|field| {
+                !matches!(field, NetbirdGroups | TailscaleTags)
+                    || !allowed(self.profile(), *field).is_empty()
+            })
             .flat_map(|field| {
                 if field == ExtraFlags {
                     (0..self.ssh_keys.len())
@@ -234,29 +268,39 @@ impl CreateWorker {
         )
     }
 
-    pub(super) fn input(&self, field: Field) -> Option<(&Edit, &str)> {
+    pub(super) fn input(&self, field: Field) -> Option<(&Edit, Cow<'_, str>)> {
         match field {
-            Topic => Some((&self.topic, "Optional")),
+            Topic => Some((&self.topic, "Optional".into())),
             Lifetime => Some((
                 &self.lifetime,
                 if self.forge().is_some() {
                     "30m default"
                 } else {
                     "Profile default, e.g. 2h"
-                },
+                }
+                .into(),
             )),
             Flavor => Some((
                 &self.flavor,
                 self.profile()
                     .and_then(|profile| profile["flavor"].as_str())
-                    .unwrap_or("Profile default"),
+                    .unwrap_or("Profile default")
+                    .into(),
             )),
-            Disk => Some((&self.disk, "Profile default")),
+            Disk => Some((&self.disk, "Profile default".into())),
+            NetbirdGroups => Some((
+                &self.netbird_groups,
+                format!("Optional: {}", allowed(self.profile(), field).join(", ")).into(),
+            )),
+            TailscaleTags => Some((
+                &self.tailscale_tags,
+                format!("Optional: {}", allowed(self.profile(), field).join(", ")).into(),
+            )),
             SshKey(index) => self
                 .ssh_keys
                 .get(index)
-                .map(|key| (key, "Paste a key; Tab for next")),
-            ExtraFlags => Some((&self.extra, "Optional, e.g. --no-nix-auth")),
+                .map(|key| (key, "Paste a key; Tab for next".into())),
+            ExtraFlags => Some((&self.extra, "Optional, e.g. --no-nix-auth".into())),
             _ => None,
         }
     }
@@ -298,6 +342,8 @@ impl CreateWorker {
                     Lifetime => &mut self.lifetime,
                     Flavor => &mut self.flavor,
                     Disk => &mut self.disk,
+                    NetbirdGroups => &mut self.netbird_groups,
+                    TailscaleTags => &mut self.tailscale_tags,
                     ExtraFlags => &mut self.extra,
                     SshKey(index) => &mut self.ssh_keys[index],
                     _ => return,
@@ -382,6 +428,30 @@ impl CreateWorker {
                 args.extend(["--extra-ssh-key".into(), key.into()]);
             }
         }
+        for (field, edit, flag) in [
+            (NetbirdGroups, &self.netbird_groups, "--netbird-group"),
+            (TailscaleTags, &self.tailscale_tags, "--tailscale-tag"),
+        ] {
+            let allowed = allowed(self.profile(), field);
+            if allowed.is_empty() {
+                continue;
+            }
+            // Commas separate them: NetBird group names may contain spaces.
+            for value in edit
+                .text
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                if !allowed.contains(&value) {
+                    return Err(format!(
+                        "{value} is not offered by this profile (allowed: {}).",
+                        allowed.join(", ")
+                    ));
+                }
+                args.extend([flag.to_owned(), value.to_owned()]);
+            }
+        }
         args.push("--quiet-topic-warning".into());
         Ok((args, after))
     }
@@ -412,6 +482,43 @@ mod tests {
         assert_eq!(keys, [first, second]);
         form.ssh_keys[1].text = "ssh-ed25519 YWJj".into();
         assert!(form.submission().unwrap_err().contains("SSH key 2"));
+    }
+
+    #[test]
+    fn overlay_fields_offer_what_the_profile_allows() {
+        let mut form = CreateWorker::from_profile_rows(
+            vec![
+                serde_json::json!({"name": "plain", "default": true}),
+                serde_json::json!({
+                    "name": "standard",
+                    "netbird_allowed_groups": ["staging", "package mirror"],
+                }),
+            ],
+            0,
+        );
+        assert!(!form.fields().any(|field| field == NetbirdGroups));
+        form.focus = Profile;
+        form.key(KeyEvent::from(KeyCode::Right));
+        assert!(form.fields().any(|field| field == NetbirdGroups));
+        assert!(!form.fields().any(|field| field == TailscaleTags));
+        assert_eq!(
+            form.input(NetbirdGroups).unwrap().1,
+            "Optional: staging, package mirror"
+        );
+        form.netbird_groups.text = "package mirror, staging".into();
+        let args = form.submission().unwrap().0;
+        let groups: Vec<_> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--netbird-group")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(groups, ["package mirror", "staging"]);
+        form.netbird_groups.text = "admins".into();
+        assert!(
+            form.submission()
+                .unwrap_err()
+                .contains("admins is not offered")
+        );
     }
 
     #[test]
