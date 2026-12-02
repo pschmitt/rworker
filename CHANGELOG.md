@@ -2,7 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
-- In the TUI, a log of a worker that is being deleted or was deleted says so and stops, and its job list shows that the worker is gone instead of an error.
+- `logs WORKER [JOB] -f` (and the TUI's log views) print the worker's lifecycle events like `logs -f` does, and end once the worker is deleted. `events` takes `--worker` and `--job`.
+
+- In the TUI, the job list of a deleted worker shows that the worker is gone instead of an error, with a status message when a viewed worker is being deleted or gone.
 
 - Offer the NetBird groups and Tailscale tags a profile allows in the TUI and web worker creation forms. `profiles --json` lists each profile's overlay groups and tags.
 

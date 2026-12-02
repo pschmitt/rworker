@@ -15,6 +15,10 @@ spaces, and prefix a regex with ! to exclude matches. For example:
   __ME__ logs -f topic:nixpp agent:codex
 Tab completes filter names and cached values in Bash and Zsh.
 
+Following WORKER [JOB] also prints that worker's (and job's) lifecycle
+events as status lines, like the all-worker follow (--no-events leaves
+them out), and ends once the worker is deleted.
+
 For WORKER [JOB] snapshots, fall back to the archive when live logs are unavailable.
 Use --cached to read only the archive.
 

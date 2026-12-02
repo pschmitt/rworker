@@ -427,6 +427,19 @@ pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
                 Err(_) => {}
             }
         }
+        if follow {
+            let no_events = all
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "--no-events" | "--quiet" | "-q"));
+            let remote: Vec<String> = all.into_iter().filter(|arg| arg != "--no-events").collect();
+            return logs_one_follow(
+                ctx,
+                &positional[0],
+                positional.get(1).map(String::as_str),
+                &remote,
+                no_events,
+            );
+        }
         return jobs_remote(ctx, &all);
     }
     let mut lines = "200".to_string();
@@ -1194,6 +1207,125 @@ fn logs_all_follow(
         }
         signals::sleep(discovery);
     }
+}
+
+/// `logs WORKER [JOB] -f`: the log, plus the worker's (and job's) lifecycle
+/// events as status lines like `logs -f` prints them. A followed SSH tail
+/// cannot tell that its worker is gone, so this ends once the
+/// `worker-deleted` event arrives, or soon after the worker leaves the list.
+fn logs_one_follow(
+    ctx: &Ctx,
+    worker: &str,
+    job: Option<&str>,
+    remote: &[String],
+    no_events: bool,
+) -> R {
+    use std::io::{BufRead, BufReader};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    signals::trap();
+    let deleted = Arc::new(AtomicBool::new(false));
+    let mut events: Option<Child> = None;
+    if !no_events {
+        let mut cmd = self_command(ctx);
+        cmd.args([
+            "events",
+            "--watch",
+            "--since-now",
+            "--interval",
+            "5",
+            "--worker",
+            worker,
+        ]);
+        if let Some(job) = job {
+            cmd.args(["--job", job]);
+        }
+        cmd.stdout(Stdio::piped()).stdin(Stdio::null());
+        if let Ok(mut child) = cmd.spawn() {
+            // Events are status messages here: stderr, keeping stdout for
+            // the log.
+            if let Some(output) = child.stdout.take() {
+                let deleted = Arc::clone(&deleted);
+                std::thread::spawn(move || {
+                    for line in BufReader::new(output).lines().map_while(Result::ok) {
+                        eprintln!("{line}");
+                        if line.contains("worker-deleted") {
+                            deleted.store(true, Ordering::SeqCst);
+                        }
+                    }
+                });
+            }
+            events = Some(child);
+        }
+    }
+    let mut tail = self_command(ctx);
+    tail.arg("__jobs-remote").args(remote);
+    let mut tail = tail.spawn().map_err(|error| {
+        ctx.err(&format!("could not follow {worker}: {error}"));
+        Fail(1)
+    })?;
+    let stop = |child: &mut Child| {
+        kill_tree(child.id());
+        let _ = child.wait();
+    };
+    // How long to wait for the deletion event once the worker is gone.
+    const GRACE: f64 = 15.0;
+    let started = Instant::now();
+    let mut gone_since: Option<f64> = None;
+    let mut last_check = f64::NEG_INFINITY;
+    let mut ended = None;
+    let result = loop {
+        if let Some(sig) = signals::pending() {
+            break Err(Fail(if sig == libc::SIGINT { 130 } else { 143 }));
+        }
+        if deleted.load(Ordering::SeqCst) {
+            break Ok(());
+        }
+        let now = started.elapsed().as_secs_f64();
+        if ended.is_none()
+            && let Ok(Some(status)) = tail.try_wait()
+        {
+            ended = Some(status.code().unwrap_or(1));
+            // Without events, nothing more can come.
+            if events.is_none() {
+                break crate::ctx::status(ended.unwrap_or(1));
+            }
+            last_check = f64::NEG_INFINITY;
+        }
+        if now - last_check >= 5.0 {
+            last_check = now;
+            let listed = state::poll_ls(ctx)
+                .ok()
+                .and_then(|out| state::parse(ctx, &out).ok())
+                .map(|list| names(&list).iter().any(|name| name == worker));
+            match listed {
+                Some(false) => {
+                    gone_since.get_or_insert(now);
+                }
+                Some(true) => {
+                    gone_since = None;
+                    if let Some(code) = ended {
+                        // The log ended while the worker lives on.
+                        break crate::ctx::status(code);
+                    }
+                }
+                None => {}
+            }
+        }
+        if gone_since.is_some_and(|since| now - since >= GRACE)
+            || (gone_since.is_some() && events.is_none())
+        {
+            break Ok(());
+        }
+        signals::sleep(0.5);
+    };
+    if ended.is_none() {
+        stop(&mut tail);
+    }
+    if let Some(mut child) = events {
+        stop(&mut child);
+    }
+    result
 }
 
 /// Periodic worker count for `logs -f`: every interval while workers

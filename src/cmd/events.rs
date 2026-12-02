@@ -158,11 +158,21 @@ pub fn job_signal() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     flag
 }
 
+/// Whether an event (KIND on TARGET, `WORKER` or `WORKER/JOB`) is about
+/// WORKER, and with JOB about that job: its worker's events count too.
+fn concerns(kind: &str, target: &str, worker: &str, job: Option<&str>) -> bool {
+    match target.split_once('/') {
+        None => target == worker && kind.starts_with("worker-"),
+        Some((name, rest)) => name == worker && job.is_none_or(|job| rest == job),
+    }
+}
+
 pub fn run(ctx: &Ctx, args: &[String]) -> R {
     let mut interval = 2;
     let mut watch = false;
     let mut since_now = false;
     let mut filters = Vec::new();
+    let (mut worker, mut job) = (None, None);
     let mut args = args.iter();
     while let Some(option) = args.next() {
         match option.as_str() {
@@ -175,6 +185,17 @@ pub fn run(ctx: &Ctx, args: &[String]) -> R {
                     return Err(Fail(2));
                 };
                 interval = seconds;
+            }
+            "--worker" | "--job" => {
+                let Some(name) = args.next().filter(|name| !name.is_empty()) else {
+                    ctx.err(&format!("{option} requires a name"));
+                    return Err(Fail(2));
+                };
+                if option == "--worker" {
+                    worker = Some(name.clone());
+                } else {
+                    job = Some(name.clone());
+                }
             }
             "--topic" | "--agent" | "--agent-id" => {
                 let Some(pattern) = args.next().filter(|pattern| !pattern.is_empty()) else {
@@ -200,15 +221,22 @@ pub fn run(ctx: &Ctx, args: &[String]) -> R {
         ctx.err("--since-now requires --watch");
         return Err(Fail(2));
     }
+    if job.is_some() && worker.is_none() {
+        ctx.err("--job requires --worker");
+        return Err(Fail(2));
+    }
     let matches = |event: &Event| {
-        filters.iter().all(|(flag, regex, invert)| {
-            let field = match *flag {
-                "--topic" => &event.worker.topic,
-                "--agent" => &event.worker.agent,
-                _ => &event.worker.agent_id,
-            };
-            regex.is_match(field) != *invert
-        })
+        worker
+            .as_deref()
+            .is_none_or(|worker| concerns(&event.kind, &event.target, worker, job.as_deref()))
+            && filters.iter().all(|(flag, regex, invert)| {
+                let field = match *flag {
+                    "--topic" => &event.worker.topic,
+                    "--agent" => &event.worker.agent,
+                    _ => &event.worker.agent_id,
+                };
+                regex.is_match(field) != *invert
+            })
     };
     let request = |args: &[&str]| {
         crate::proc::capture_ok(ctx, state::control_cmd(ctx, args).stdin(Stdio::null()))
@@ -290,4 +318,40 @@ pub fn run(ctx: &Ctx, args: &[String]) -> R {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::concerns;
+
+    #[test]
+    fn worker_and_job_filters() {
+        assert!(concerns("worker-deleted", "adhoc-1", "adhoc-1", None));
+        assert!(concerns(
+            "worker-state",
+            "adhoc-1",
+            "adhoc-1",
+            Some("build")
+        ));
+        assert!(!concerns("worker-deleted", "adhoc-10", "adhoc-1", None));
+        assert!(concerns("job-state", "adhoc-1/build", "adhoc-1", None));
+        assert!(concerns(
+            "job-state",
+            "adhoc-1/build",
+            "adhoc-1",
+            Some("build")
+        ));
+        assert!(!concerns(
+            "job-added",
+            "adhoc-1/test",
+            "adhoc-1",
+            Some("build")
+        ));
+        assert!(!concerns(
+            "job-added",
+            "adhoc-2/build",
+            "adhoc-1",
+            Some("build")
+        ));
+    }
 }

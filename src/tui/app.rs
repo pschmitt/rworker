@@ -818,7 +818,6 @@ impl App {
                         if !self.stale {
                             let notes = note_lifecycle(
                                 &mut self.stack,
-                                self.preview.as_mut().map(|(_, view)| view),
                                 &mut self.gone,
                                 &previous,
                                 &self.workers,
@@ -2075,18 +2074,17 @@ fn gone_jobs(name: &str) -> String {
     )
 }
 
-/// Tell the views of workers that are being deleted or are gone since the
-/// last refresh: their logs get a closing line and stop, a job list says
-/// so. Returns the notes for views that showed one.
+/// Note the workers that are being deleted or are gone since the last
+/// refresh. Their logs print the lifecycle events themselves (and end once
+/// the worker is gone, like `logs WORKER -f`); a job list of a gone worker
+/// says so instead of failing. Returns the notes for the views about them.
 fn note_lifecycle(
     stack: &mut [Sub],
-    preview: Option<&mut TextView>,
     gone: &mut Vec<String>,
     previous: &[(String, String)],
     current: &[Worker],
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    let mut preview = preview;
     for (name, status) in previous {
         let now = current
             .iter()
@@ -2103,18 +2101,9 @@ fn note_lifecycle(
             _ => continue,
         };
         let mut shown = false;
-        let close = |view: &mut TextView| {
-            view.lines.push_back((format!("── {note} ──"), true));
-            if ended && view.exit.is_none() {
-                // Its SSH stream would only hang or fail now.
-                view.stream = None;
-                view.exit = Some(None);
-            }
-        };
         for sub in stack.iter_mut() {
             match sub {
                 Sub::Text(view) if view.worker.as_deref().is_some_and(|w| refers(w, name)) => {
-                    close(view);
                     shown = true;
                 }
                 Sub::Jobs(jobs) if jobs.worker.as_deref().is_some_and(|w| refers(w, name)) => {
@@ -2126,11 +2115,6 @@ fn note_lifecycle(
                 }
                 _ => {}
             }
-        }
-        if let Some(view) = preview.as_deref_mut()
-            && view.worker.as_deref().is_some_and(|w| refers(w, name))
-        {
-            close(view);
         }
         if shown {
             notes.push(note);
@@ -2169,7 +2153,7 @@ mod tests {
     }
 
     #[test]
-    fn views_of_a_deleted_worker_are_told_and_stop() {
+    fn views_of_a_deleted_worker_are_noted() {
         let mut stack = vec![
             Sub::Jobs(Jobs {
                 worker: Some("adhoc-1".into()),
@@ -2180,23 +2164,23 @@ mod tests {
                 loading: None,
                 error: None,
             }),
-            Sub::Text(log_view("adhoc-1")),
             Sub::Text(log_view("adhoc-2")),
         ];
         let mut gone = Vec::new();
         let previous = [
             ("adhoc-1".to_owned(), "ACTIVE".to_owned()),
             ("adhoc-2".to_owned(), "ACTIVE".to_owned()),
+            ("adhoc-3".to_owned(), "ACTIVE".to_owned()),
         ];
         let notes = note_lifecycle(
             &mut stack,
-            None,
             &mut gone,
             &previous,
             &[worker("adhoc-2", "DELETING")],
         );
+        // adhoc-3 has no view: no note, but it is remembered as gone.
         assert_eq!(notes, ["adhoc-1 was deleted", "adhoc-2 is being deleted"]);
-        assert_eq!(gone, ["adhoc-1"]);
+        assert_eq!(gone, ["adhoc-1", "adhoc-3"]);
         let Sub::Jobs(jobs) = &stack[0] else { panic!() };
         assert!(
             jobs.error
@@ -2204,22 +2188,9 @@ mod tests {
                 .unwrap()
                 .starts_with("adhoc-1 was deleted")
         );
-        let Sub::Text(deleted_log) = &stack[1] else {
-            panic!()
-        };
-        assert_eq!(
-            deleted_log.lines.back().unwrap().0,
-            "── adhoc-1 was deleted ──"
-        );
-        assert_eq!(deleted_log.exit, Some(None));
-        let Sub::Text(deleting_log) = &stack[2] else {
-            panic!()
-        };
-        assert_eq!(
-            deleting_log.lines.back().unwrap().0,
-            "── adhoc-2 is being deleted ──"
-        );
-        assert!(deleting_log.exit.is_none());
+        // The log's own stream prints the events.
+        let Sub::Text(log) = &stack[1] else { panic!() };
+        assert!(log.lines.is_empty() && log.exit.is_none());
     }
 
     #[test]

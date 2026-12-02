@@ -1,5 +1,6 @@
 Usage: __ME__ events [-w|--watch] [--since-now] [--interval SECONDS]
-          [--topic REGEX] [--agent REGEX] [--agent-id REGEX] [--json]
+          [--topic REGEX] [--agent REGEX] [--agent-id REGEX]
+          [--worker WORKER [--job JOB]] [--json]
 
 List retained worker and job lifecycle events from the controller.
 
@@ -9,4 +10,6 @@ List retained worker and job lifecycle events from the controller.
   --json              print a JSON array or one JSON object per line in watch mode
 
 Use --topic, --agent, or --agent-id to filter events by worker metadata.
+--worker keeps one worker's events and its jobs'; --job also narrows the
+job events to one job.
 Prefix a regex with ! to invert it.
