@@ -101,8 +101,12 @@ def observe(argv, seconds, limit):
 
 def provision_flags(ttl, flavor, disk_gib, scratch, topic, agent_id,
                     nix_cache, nix_auth, profile, niks3_token, arch, queue_timeout,
-                    credentials=True):
+                    credentials=True, netbird_groups=None, tailscale_tags=None):
     argv = ["--ttl", ttl]
+    for flag, values in (("--netbird-group", netbird_groups),
+                         ("--tailscale-tag", tailscale_tags)):
+        for value in values or []:
+            argv += [flag, value]
     for flag, value in (
         ("--flavor", flavor), ("--disk", disk_gib), ("--topic", topic),
         ("--agent-id", agent_id), ("--profile", profile), ("--arch", arch),
@@ -138,6 +142,8 @@ def up(
     arch: str | None = None,
     queue_timeout: int | None = None,
     credentials: bool = True,
+    netbird_groups: list[str] | None = None,
+    tailscale_tags: list[str] | None = None,
 ) -> dict:
     """Create an ad-hoc build worker and wait until it is ready (2-4 min).
 
@@ -169,12 +175,14 @@ def up(
     niks3 token by default (the credentials then sit on a shared runner).
     credentials=False gives the worker none of the three (nix_cache,
     nix_auth and niks3_token all off).
+    netbird_groups and tailscale_tags add NetBird groups and Tailscale tags
+    to the worker's overlay keys; the profile must allow each one.
     Returns name, ip, host_key, user and expires_at. Always call down() when
     the task is done.
     """
     flags = provision_flags(ttl, flavor, disk_gib, scratch, topic, agent_id,
                             nix_cache, nix_auth, profile, niks3_token, arch, queue_timeout,
-                            credentials)
+                            credentials, netbird_groups, tailscale_tags)
     return json.loads(run("up", "--json", *flags, timeout=1200))
 
 
@@ -366,6 +374,8 @@ def exec_ephemeral(
     arch: str | None = None,
     queue_timeout: int | None = None,
     credentials: bool = True,
+    netbird_groups: list[str] | None = None,
+    tailscale_tags: list[str] | None = None,
     sync_sources: list[str] | None = None,
     fetch_paths: list[str] | None = None,
     keep: bool = False,
@@ -374,7 +384,7 @@ def exec_ephemeral(
 ) -> dict:
     """Create a worker, run a command, fetch results and delete the worker.
 
-    Set topic and agent_id as for up(). sync_sources holds SRC[:DEST] specs.
+    Set topic, agent_id, netbird_groups and tailscale_tags as for up(). sync_sources holds SRC[:DEST] specs.
     fetch_paths holds REMOTE[:LOCAL] specs, fetched even on command failure.
     Set keep or keep_on_failure to retain a worker for debugging.
     Returns the worker name, command exit code, output and whether it was kept.
@@ -383,7 +393,7 @@ def exec_ephemeral(
         raise ToolError("Timeout must be positive")
     flags = provision_flags(ttl, flavor, disk_gib, scratch, topic, agent_id,
                             nix_cache, nix_auth, profile, niks3_token, arch, queue_timeout,
-                            credentials)
+                            credentials, netbird_groups, tailscale_tags)
     for flag, paths in (("--sync", sync_sources), ("--fetch", fetch_paths)):
         for path in paths or []:
             flags += [flag, path]

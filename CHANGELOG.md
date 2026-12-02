@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Add NetBird groups and Tailscale tags per worker profile (`netbird.groups`, `tailscale.tags`), and `up --netbird-group` and `--tailscale-tag` (also `exec`, `ssh --create` and the MCP `up` tool) for the groups and tags a profile allows in `netbird.allowedGroups` and `tailscale.allowedTags`.
+
 - Add `nixosModules.workerControl`, included in `workerImageOpenStack`: worker images now take their name and the creator's SSH keys from the user-data, announce their host key on the serial console and join NetBird and Tailscale, so the public image works with `rworker up`. Set `netbirdManagementUrl` for a self-hosted NetBird.
 
 - On phones, the web console's worker page fits the screen again: long topics and facts are cut off with an ellipsis instead of widening the page and shifting it sideways.

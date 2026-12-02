@@ -14,6 +14,7 @@ mod mutations;
 mod netbird;
 mod niks3;
 mod openstack;
+mod overlay;
 mod pools;
 mod provision;
 mod reap_command;
@@ -338,7 +339,15 @@ fn validate_args(action: &str, args: &[String]) -> Result<(), String> {
         };
         if !matches!(
             flag,
-            "--ttl" | "--disk" | "--flavor" | "--profile" | "--owner" | "--meta" | "--ssh-key"
+            "--ttl"
+                | "--disk"
+                | "--flavor"
+                | "--profile"
+                | "--owner"
+                | "--meta"
+                | "--ssh-key"
+                | "--netbird-group"
+                | "--tailscale-tag"
         ) {
             continue;
         }

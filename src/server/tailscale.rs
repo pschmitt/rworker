@@ -82,11 +82,29 @@ impl Tailscale {
         .map_err(|err| format!("Tailscale: {err}"))
     }
 
-    pub fn create_key(&mut self, name: &str) -> Result<Value, String> {
-        self.create_ephemeral_key(name, 86400)
+    /// An auth key for a worker: the configured tag plus `extra_tags`.
+    pub fn create_key(&mut self, name: &str, extra_tags: &[String]) -> Result<Value, String> {
+        self.create_key_with_tags(name, extra_tags, 86400)
     }
 
     pub fn create_ephemeral_key(&mut self, name: &str, ttl: u64) -> Result<Value, String> {
+        self.create_key_with_tags(name, &[], ttl)
+    }
+
+    fn create_key_with_tags(
+        &mut self,
+        name: &str,
+        extra_tags: &[String],
+        ttl: u64,
+    ) -> Result<Value, String> {
+        // The configured tag always comes first: inventory and cleanup only
+        // see devices that carry it.
+        let mut tags = vec![self.tag.clone()];
+        for tag in extra_tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
         let description: String = format!("rworker {name}").chars().take(50).collect();
         self.call(
             "POST",
@@ -98,7 +116,7 @@ impl Tailscale {
                     "reusable": false,
                     "ephemeral": true,
                     "preauthorized": true,
-                    "tags": [&self.tag],
+                    "tags": tags,
                 }}},
             })),
         )

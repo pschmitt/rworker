@@ -461,6 +461,8 @@ fn up_inner(
                 | "--topic"
                 | "--agent-id"
                 | "--extra-ssh-key"
+                | "--netbird-group"
+                | "--tailscale-tag"
                 | "-l"
         ) {
             explicit_profile |= arg == "--profile";

@@ -560,7 +560,9 @@ fn mesh_assignment(
         let client = NetBird::from_settings(settings);
         let key = client
             .group(group)
-            .and_then(|group| client.create_ephemeral_key(&name, setting(&group, "id")?, ttl))
+            .and_then(|group| {
+                client.create_ephemeral_key(&name, &[setting(&group, "id")?.to_owned()], ttl)
+            })
             .and_then(|key| Ok(setting(&key, "key")?.to_owned()));
         match key {
             Ok(key) => {

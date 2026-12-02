@@ -647,7 +647,9 @@ impl Pool<'_> {
             &self.compute,
             provision::Request {
                 name: &name,
-                group: cfg["netbirdWorkersGroup"].as_str().unwrap_or_default(),
+                overlay: super::overlay::Overlay::group(
+                    cfg["netbirdWorkersGroup"].as_str().unwrap_or_default(),
+                ),
                 flavor: setting(cfg, "flavor")?,
                 disk: count(cfg, "volumeSize")? as i64,
                 profile: cfg["profile"].as_str().unwrap_or("standard"),

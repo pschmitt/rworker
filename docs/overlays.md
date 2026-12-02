@@ -46,3 +46,41 @@ OAuth client with the `auth_keys` and `devices:core` scopes that owns `tag`.
 preauthorized, expire after a day and carry `tag`. The controller lists and
 deletes only devices with that tag. Your tailnet policy decides what the
 tag can reach.
+
+## Groups and tags per profile
+
+A worker profile can add NetBird groups and Tailscale tags, for example to
+give builders access to a package mirror that other workers must not reach:
+
+```json
+{
+  "profiles": {
+    "standard": {
+      "flavor": "s1.xlarge",
+      "netbird": {
+        "groups": ["builders"],
+        "allowedGroups": ["staging"]
+      },
+      "tailscale": {
+        "tags": ["tag:builder"],
+        "allowedTags": ["tag:staging"]
+      }
+    }
+  }
+}
+```
+
+- `netbird.groups` are joined by every worker of the profile, next to
+  `netbirdAdhocGroup`.
+- `tailscale.tags` are added to every worker of the profile, next to
+  `tailscale.tag`.
+- `netbird.allowedGroups` and `tailscale.allowedTags` list what a client
+  may add with `rworker up --netbird-group GROUP` and
+  `rworker up --tailscale-tag TAG` (also `exec` and `ssh --create`, and the
+  MCP `up` tool's `netbird_groups` and `tailscale_tags`). Anything else is
+  refused, because groups and tags decide what a worker can reach.
+
+Every group must already exist. The Tailscale OAuth client must own every
+tag (`tagOwners` in the tailnet policy). A requested group or tag makes
+that overlay required: if the worker cannot join it, `up` fails instead of
+creating a worker without it.

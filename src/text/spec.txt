@@ -73,6 +73,10 @@ values arch x86_64 aarch64
 flag up --extra-ssh-key=key add an SSH public key (repeatable)
 flag exec --extra-ssh-key=key add an SSH public key (repeatable)
 flag ssh --extra-ssh-key=key add an SSH public key when creating (repeatable)
+flag up --netbird-group=group add the worker to this NetBird group, if its profile allows it (repeatable)
+flag exec --netbird-group=group add the worker to this NetBird group, if its profile allows it (repeatable)
+flag up --tailscale-tag=tag add this Tailscale tag to the worker, if its profile allows it (repeatable)
+flag exec --tailscale-tag=tag add this Tailscale tag to the worker, if its profile allows it (repeatable)
 flag up --ttl=duration lifetime, e.g. 90m or 2h
 flag up --flavor=flavor OpenStack flavor
 flag up --disk=size volume size in GiB

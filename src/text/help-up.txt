@@ -51,6 +51,13 @@ agent session id and the working directory. ls -o wide shows them; on the worker
 in /run/rworker/metadata.json.
 
   --extra-ssh-key KEY  authorize an additional Ed25519 or RSA public key (repeatable)
+  --netbird-group GROUP  also join this NetBird group (repeatable). The
+                   profile must list it in netbird.allowedGroups, and the
+                   worker must then join NetBird.
+  --tailscale-tag TAG    also carry this Tailscale tag, such as tag:staging
+                   (repeatable). The profile must list it in
+                   tailscale.allowedTags, and the worker must then join
+                   Tailscale.
 
 Example:
   w=$(__ME__ up --ttl 3h --flavor s1.2xlarge | jq -r .name)

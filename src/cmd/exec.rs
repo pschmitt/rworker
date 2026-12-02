@@ -67,7 +67,7 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         let a = args[i].as_str();
         match a {
             "--ttl" | "--flavor" | "--disk" | "--profile" | "--arch" | "--queue-timeout"
-            | "--extra-ssh-key" => {
+            | "--extra-ssh-key" | "--netbird-group" | "--tailscale-tag" => {
                 let v = args.get(i + 1).cloned().unwrap_or_default();
                 if v.is_empty() {
                     ctx.err(&format!("{a} needs a value"));

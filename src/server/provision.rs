@@ -9,12 +9,13 @@ use serde_json::{Map, Value};
 use super::{
     netbird::NetBird,
     openstack::{OpenStack, setting},
+    overlay::Overlay,
     tailscale::Tailscale,
 };
 
 pub(super) struct Request<'a> {
     pub name: &'a str,
-    pub group: &'a str,
+    pub overlay: Overlay,
     pub flavor: &'a str,
     pub disk: i64,
     pub profile: &'a str,
@@ -174,23 +175,25 @@ pub(super) fn create(
     // NetBird is preferred, not required: when its API fails the worker is
     // enrolled with Tailscale alone, and the lease only fails if no overlay
     // can enroll it.
-    let netbird_key = netbird
-        .group(request.group)
-        .and_then(|group| {
-            netbird.create_key(
-                &format!("nixbot-worker {}", request.name),
-                setting(&group, "id")?,
-            )
-        })
-        .and_then(|key| {
-            Ok((
-                setting(&key, "id")?.to_owned(),
-                setting(&key, "key")?.to_owned(),
-            ))
-        });
+    let overlay = &request.overlay;
+    let netbird_key = if overlay.netbird_groups.is_empty() {
+        Err("no NetBird group configured".to_owned())
+    } else {
+        netbird.group_ids(&overlay.netbird_groups)
+    }
+    .and_then(|groups| netbird.create_key(&format!("rworker {}", request.name), &groups))
+    .and_then(|key| {
+        Ok((
+            setting(&key, "id")?.to_owned(),
+            setting(&key, "key")?.to_owned(),
+        ))
+    });
     if netbird.configured()
         && let Err(error) = &netbird_key
     {
+        if overlay.require_netbird {
+            return Err(format!("{} cannot join NetBird: {error}", request.name));
+        }
         eprintln!("warning: {} does not join NetBird: {error}", request.name);
     }
     let mut tailscale = if cfg["tailscale"].is_object() {
@@ -221,7 +224,7 @@ pub(super) fn create(
             metadata.insert("setup_key_id".into(), Value::String(key_id.clone()));
         }
         if let Some(client) = &mut tailscale {
-            match client.create_key(request.name) {
+            match client.create_key(request.name, &overlay.tailscale_tags) {
                 Ok(key) => {
                     ts_id = key["id"].as_str().map(str::to_owned);
                     if let Some(id) = &ts_id {
@@ -233,6 +236,9 @@ pub(super) fn create(
                 }
                 Err(error) => eprintln!("no Tailscale key for {}: {error}", request.name),
             }
+        }
+        if overlay.require_tailscale && !data.contains_key("tailscale_auth_key") {
+            return Err(format!("{} cannot join Tailscale", request.name));
         }
         if let Err(error) = &netbird_key
             && !data.contains_key("tailscale_auth_key")

@@ -19,6 +19,8 @@ pub(super) struct Args<'a> {
     owner: Option<&'a str>,
     pairs: Vec<String>,
     keys: Vec<&'a str>,
+    netbird_groups: Vec<&'a str>,
+    tailscale_tags: Vec<&'a str>,
     scratch: bool,
     no_token: bool,
 }
@@ -41,7 +43,7 @@ impl<'a> Args<'a> {
                     continue;
                 }
                 "--ttl" | "--profile" | "--flavor" | "--disk" | "--owner" | "--meta"
-                | "--ssh-key" => {}
+                | "--ssh-key" | "--netbird-group" | "--tailscale-tag" => {}
                 _ => return Err(format!("unrecognized arguments: {arg}")),
             }
             let value = inline
@@ -66,6 +68,8 @@ impl<'a> Args<'a> {
                 "--owner" => parsed.owner = Some(value),
                 "--meta" => parsed.pairs.push(value.into()),
                 "--ssh-key" if !value.trim().is_empty() => parsed.keys.push(value.trim()),
+                "--netbird-group" => parsed.netbird_groups.push(value),
+                "--tailscale-tag" => parsed.tailscale_tags.push(value),
                 _ => {}
             }
         }
@@ -88,6 +92,13 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
     {
         return Err(format!("unknown worker profile: {profile}"));
     }
+    let overlay = super::overlay::Overlay::for_profile(
+        cfg,
+        profile,
+        cfg["netbirdAdhocGroup"].as_str().unwrap_or_default(),
+        &args.netbird_groups,
+        &args.tailscale_tags,
+    )?;
     let flavor = args
         .flavor
         .filter(|value| !value.is_empty())
@@ -187,7 +198,7 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
         &compute,
         provision::Request {
             name: &name,
-            group: cfg["netbirdAdhocGroup"].as_str().unwrap_or_default(),
+            overlay,
             flavor,
             disk,
             profile,

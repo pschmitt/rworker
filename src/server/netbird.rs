@@ -63,13 +63,31 @@ impl NetBird {
             .map_err(|_| "Invalid NetBird peers response".into())
     }
 
+    fn groups(&self) -> Result<Vec<Value>, String> {
+        serde_json::from_value(self.call("GET", "groups", None)?)
+            .map_err(|_| "Invalid NetBird groups response".into())
+    }
+
     pub fn group(&self, name: &str) -> Result<Value, String> {
-        let groups: Vec<Value> = serde_json::from_value(self.call("GET", "groups", None)?)
-            .map_err(|_| "Invalid NetBird groups response")?;
-        groups
+        self.groups()?
             .into_iter()
             .find(|group| group["name"].as_str() == Some(name))
             .ok_or_else(|| format!("NetBird group {name:?} not found"))
+    }
+
+    /// The IDs of the named groups, in order; every group must exist.
+    pub fn group_ids(&self, names: &[String]) -> Result<Vec<String>, String> {
+        let groups = self.groups()?;
+        names
+            .iter()
+            .map(|name| {
+                let group = groups
+                    .iter()
+                    .find(|group| group["name"].as_str() == Some(name))
+                    .ok_or_else(|| format!("NetBird group {name:?} not found"))?;
+                Ok(setting(group, "id")?.to_owned())
+            })
+            .collect()
     }
 
     pub fn ensure_member(&self, group_name: &str, peer_name: &str) -> Result<(), String> {
@@ -109,17 +127,23 @@ impl NetBird {
         Ok(())
     }
 
-    pub fn create_key(&self, name: &str, group: &str) -> Result<Value, String> {
-        self.create_ephemeral_key(name, group, 86400)
+    pub fn create_key(&self, name: &str, groups: &[String]) -> Result<Value, String> {
+        self.create_ephemeral_key(name, groups, 86400)
     }
 
-    pub fn create_ephemeral_key(&self, name: &str, group: &str, ttl: u64) -> Result<Value, String> {
+    /// A one-off, ephemeral setup key whose peer joins the groups (IDs).
+    pub fn create_ephemeral_key(
+        &self,
+        name: &str,
+        groups: &[String],
+        ttl: u64,
+    ) -> Result<Value, String> {
         self.call(
             "POST",
             "setup-keys",
             Some(json!({
                 "name": name, "type": "one-off", "expires_in": ttl,
-                "auto_groups": [group], "usage_limit": 1, "ephemeral": true,
+                "auto_groups": groups, "usage_limit": 1, "ephemeral": true,
             })),
         )
     }
@@ -156,7 +180,7 @@ mod tests {
         assert!(!netbird.configured());
         assert!(netbird.peers().unwrap().is_empty());
         netbird.delete_peer("adhoc-1").unwrap();
-        assert!(netbird.create_key("adhoc-1", "group").is_err());
+        assert!(netbird.create_key("adhoc-1", &["group".into()]).is_err());
     }
 
     #[test]
