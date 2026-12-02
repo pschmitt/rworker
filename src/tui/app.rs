@@ -264,6 +264,8 @@ pub struct App {
     pub owner: String,
     pub icons: bool,
     pub workers: Vec<Worker>,
+    /// Workers that were deleted while the TUI ran.
+    gone: Vec<String>,
     pub show_history: bool,
     history: Vec<Worker>,
     history_loading: bool,
@@ -545,6 +547,16 @@ impl App {
         if let Some(Sub::Jobs(j)) = self.stack.last_mut()
             && j.loading.is_none()
         {
+            // `rworker jobs` only fails for a worker that is gone.
+            if let Some(name) = j
+                .worker
+                .as_deref()
+                .and_then(|worker| deleted(&self.gone, &self.workers, worker))
+            {
+                j.error = Some(gone_jobs(name));
+                j.rows.clear();
+                return;
+            }
             j.loading = Some(id);
             let args = std::iter::once("jobs".to_owned())
                 .chain(j.worker.clone())
@@ -615,7 +627,11 @@ impl App {
         let Some((worker, view)) = &mut self.preview else {
             return;
         };
-        if self.preview_args.is_empty() || view.stream.is_some() || view.exit.is_none() {
+        if self.preview_args.is_empty()
+            || view.stream.is_some()
+            || view.exit.is_none()
+            || self.gone.contains(worker)
+        {
             self.preview_retry = None;
             return;
         }
@@ -793,7 +809,24 @@ impl App {
                                     .iter()
                                     .any(|row| row["name"].as_str() == Some(&worker.name))
                             });
+                        let previous: Vec<(String, String)> = self
+                            .workers
+                            .iter()
+                            .map(|worker| (worker.name.clone(), worker.status.clone()))
+                            .collect();
                         self.set_workers(&list);
+                        if !self.stale {
+                            let notes = note_lifecycle(
+                                &mut self.stack,
+                                self.preview.as_mut().map(|(_, view)| view),
+                                &mut self.gone,
+                                &previous,
+                                &self.workers,
+                            );
+                            if let Some(note) = notes.last() {
+                                self.say(note.clone(), false);
+                            }
+                        }
                         if removed {
                             self.load_history();
                         }
@@ -969,11 +1002,15 @@ impl App {
                 }
                 Some(Pending::JobList) => {
                     let mut single = None;
+                    let mut recheck = false;
                     for sub in &mut self.stack {
                         if let Sub::Jobs(j) = sub
                             && j.loading == Some(id)
                         {
                             j.loading = None;
+                            // A worker's list fails when the worker is gone:
+                            // the next refresh says so in place of the error.
+                            recheck |= !ok && j.worker.is_some();
                             let why = proc::last_line(&err);
                             j.error = if why.is_empty() {
                                 (!ok).then(|| "could not list jobs".into())
@@ -1027,6 +1064,9 @@ impl App {
                                 j.open_single = false;
                             }
                         }
+                    }
+                    if recheck {
+                        let _ = self.refresh.send(());
                     }
                     if let Some((worker, job)) = single {
                         self.open_text(
@@ -1843,6 +1883,7 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
         owner: ctx.owner(),
         icons: ctx.icons.get(),
         workers: Vec::new(),
+        gone: Vec::new(),
         show_history: false,
         history: Vec::new(),
         history_loading: false,
@@ -2012,9 +2053,185 @@ fn print_lines(lines: VecDeque<(String, bool)>) {
     let _ = out.flush();
 }
 
+/// Whether a view's worker (a name, or the prefix or part of one that
+/// `rworker logs` accepts) is the worker NAME.
+fn refers(worker: &str, name: &str) -> bool {
+    !worker.is_empty() && name.contains(worker)
+}
+
+/// The deleted worker WORKER stands for, unless a live worker matches it.
+fn deleted<'a>(gone: &'a [String], live: &[Worker], worker: &str) -> Option<&'a str> {
+    if live.iter().any(|w| refers(worker, &w.name)) {
+        return None;
+    }
+    gone.iter()
+        .find(|name| refers(worker, name))
+        .map(String::as_str)
+}
+
+fn gone_jobs(name: &str) -> String {
+    format!(
+        "{name} was deleted; its jobs went with it (retained logs: rworker logs --cached {name})"
+    )
+}
+
+/// Tell the views of workers that are being deleted or are gone since the
+/// last refresh: their logs get a closing line and stop, a job list says
+/// so. Returns the notes for views that showed one.
+fn note_lifecycle(
+    stack: &mut [Sub],
+    preview: Option<&mut TextView>,
+    gone: &mut Vec<String>,
+    previous: &[(String, String)],
+    current: &[Worker],
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut preview = preview;
+    for (name, status) in previous {
+        let now = current
+            .iter()
+            .find(|w| &w.name == name)
+            .map(|w| w.status.as_str());
+        let (note, ended) = match now {
+            None => {
+                if !gone.contains(name) {
+                    gone.push(name.clone());
+                }
+                (format!("{name} was deleted"), true)
+            }
+            Some("DELETING") if status != "DELETING" => (format!("{name} is being deleted"), false),
+            _ => continue,
+        };
+        let mut shown = false;
+        let close = |view: &mut TextView| {
+            view.lines.push_back((format!("── {note} ──"), true));
+            if ended && view.exit.is_none() {
+                // Its SSH stream would only hang or fail now.
+                view.stream = None;
+                view.exit = Some(None);
+            }
+        };
+        for sub in stack.iter_mut() {
+            match sub {
+                Sub::Text(view) if view.worker.as_deref().is_some_and(|w| refers(w, name)) => {
+                    close(view);
+                    shown = true;
+                }
+                Sub::Jobs(jobs) if jobs.worker.as_deref().is_some_and(|w| refers(w, name)) => {
+                    if ended {
+                        jobs.error = Some(gone_jobs(name));
+                        jobs.loading = None;
+                    }
+                    shown = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(view) = preview.as_deref_mut()
+            && view.worker.as_deref().is_some_and(|w| refers(w, name))
+        {
+            close(view);
+        }
+        if shown {
+            notes.push(note);
+        }
+    }
+    notes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn worker(name: &str, status: &str) -> Worker {
+        Worker::from(&serde_json::json!({"name": name, "status": status}), "me")
+    }
+
+    fn log_view(worker: &str) -> TextView {
+        TextView {
+            title: format!("logs · {worker}"),
+            worker: Some(worker.into()),
+            id: 1,
+            lines: VecDeque::new(),
+            stream: None,
+            exit: None,
+            follow: true,
+            top: 0,
+            wrap: false,
+            filter: String::new(),
+            no_jobs: false,
+            jobs_loading: false,
+            height: 20,
+            trim: None,
+            seeded: false,
+            has_live_output: false,
+        }
+    }
+
+    #[test]
+    fn views_of_a_deleted_worker_are_told_and_stop() {
+        let mut stack = vec![
+            Sub::Jobs(Jobs {
+                worker: Some("adhoc-1".into()),
+                open_single: false,
+                show_finished: true,
+                rows: Vec::new(),
+                state: TableState::default(),
+                loading: None,
+                error: None,
+            }),
+            Sub::Text(log_view("adhoc-1")),
+            Sub::Text(log_view("adhoc-2")),
+        ];
+        let mut gone = Vec::new();
+        let previous = [
+            ("adhoc-1".to_owned(), "ACTIVE".to_owned()),
+            ("adhoc-2".to_owned(), "ACTIVE".to_owned()),
+        ];
+        let notes = note_lifecycle(
+            &mut stack,
+            None,
+            &mut gone,
+            &previous,
+            &[worker("adhoc-2", "DELETING")],
+        );
+        assert_eq!(notes, ["adhoc-1 was deleted", "adhoc-2 is being deleted"]);
+        assert_eq!(gone, ["adhoc-1"]);
+        let Sub::Jobs(jobs) = &stack[0] else { panic!() };
+        assert!(
+            jobs.error
+                .as_deref()
+                .unwrap()
+                .starts_with("adhoc-1 was deleted")
+        );
+        let Sub::Text(deleted_log) = &stack[1] else {
+            panic!()
+        };
+        assert_eq!(
+            deleted_log.lines.back().unwrap().0,
+            "── adhoc-1 was deleted ──"
+        );
+        assert_eq!(deleted_log.exit, Some(None));
+        let Sub::Text(deleting_log) = &stack[2] else {
+            panic!()
+        };
+        assert_eq!(
+            deleting_log.lines.back().unwrap().0,
+            "── adhoc-2 is being deleted ──"
+        );
+        assert!(deleting_log.exit.is_none());
+    }
+
+    #[test]
+    fn a_deleted_worker_is_known_by_its_abbreviation_until_a_live_one_matches() {
+        let gone = vec!["adhoc-3e19aa".to_owned()];
+        assert_eq!(deleted(&gone, &[], "3e19"), Some("adhoc-3e19aa"));
+        assert_eq!(
+            deleted(&gone, &[worker("adhoc-3e19bb", "ACTIVE")], "3e19"),
+            None
+        );
+        assert_eq!(deleted(&gone, &[], "ffff"), None);
+    }
 
     #[test]
     fn splits_log_arguments() {

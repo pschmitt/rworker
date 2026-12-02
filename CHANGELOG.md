@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- In the TUI, a log of a worker that is being deleted or was deleted says so and stops, and its job list shows that the worker is gone instead of an error.
+
 - Offer the NetBird groups and Tailscale tags a profile allows in the TUI and web worker creation forms. `profiles --json` lists each profile's overlay groups and tags.
 
 - Reach workers without an overlay: with `fixedAddress` the controller also uses each worker's OpenStack fixed address, and a profile with `"overlays": false` joins no overlay. `up` now names the overlay its address comes from instead of always saying NetBird.
