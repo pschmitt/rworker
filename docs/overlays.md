@@ -84,3 +84,30 @@ Every group must already exist. The Tailscale OAuth client must own every
 tag (`tagOwners` in the tailnet policy). A requested group or tag makes
 that overlay required: if the worker cannot join it, `up` fails instead of
 creating a worker without it.
+
+## Fixed addresses
+
+When the controller can reach the workers' OpenStack network directly, for
+example because it runs in the same project or reaches it over a VPN, set
+`"fixedAddress": true`. The controller then also lists each worker's fixed
+IPv4 address (`ips.fixed`) and tries it after the overlays. Workers are
+created even when no overlay can enroll them.
+
+A profile with `"overlays": false` joins no overlay at all. Its workers get
+no registration keys and are reached only on their fixed address. This
+requires `fixedAddress`, and `--netbird-group` and `--tailscale-tag` are
+refused for such a profile.
+
+```json
+{
+  "fixedAddress": true,
+  "profiles": {
+    "private": { "flavor": "s1.xlarge", "overlays": false }
+  }
+}
+```
+
+The worker image must accept SSH on its tenant interface. The standalone
+image (`workerImageOpenStack`) opens port 22 on every interface. Limit who
+can connect with the security group (`securityGroup`), and keep the
+network private.

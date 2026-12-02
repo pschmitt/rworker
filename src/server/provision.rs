@@ -176,7 +176,9 @@ pub(super) fn create(
     // enrolled with Tailscale alone, and the lease only fails if no overlay
     // can enroll it.
     let overlay = &request.overlay;
-    let netbird_key = if overlay.netbird_groups.is_empty() {
+    let netbird_key = if overlay.disabled {
+        Err("the profile joins no overlay".to_owned())
+    } else if overlay.netbird_groups.is_empty() {
         Err("no NetBird group configured".to_owned())
     } else {
         netbird.group_ids(&overlay.netbird_groups)
@@ -189,6 +191,7 @@ pub(super) fn create(
         ))
     });
     if netbird.configured()
+        && !overlay.disabled
         && let Err(error) = &netbird_key
     {
         if overlay.require_netbird {
@@ -196,7 +199,7 @@ pub(super) fn create(
         }
         eprintln!("warning: {} does not join NetBird: {error}", request.name);
     }
-    let mut tailscale = if cfg["tailscale"].is_object() {
+    let mut tailscale = if cfg["tailscale"].is_object() && !overlay.disabled {
         Tailscale::from_settings(&cfg["tailscale"])
             .map_err(|error| eprintln!("Tailscale disabled: {error}"))
             .ok()
@@ -240,8 +243,10 @@ pub(super) fn create(
         if overlay.require_tailscale && !data.contains_key("tailscale_auth_key") {
             return Err(format!("{} cannot join Tailscale", request.name));
         }
+        // With fixed addresses, the overlays are optional altogether.
         if let Err(error) = &netbird_key
             && !data.contains_key("tailscale_auth_key")
+            && !super::worker_ssh::fixed_addresses(cfg)
         {
             return Err(format!(
                 "no overlay network can enroll {}: {error}; Tailscale: not available",

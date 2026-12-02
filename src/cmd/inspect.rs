@@ -138,7 +138,7 @@ pub fn cmd_inspect(ctx: &Ctx, args: &[String]) -> R {
         ctx,
         "IP",
         &format!(
-            "{} (NetBird connected: {})",
+            "{} (overlay connected: {})",
             jq::or(&table::ips_label(&info), "-"),
             f("connected")
         ),

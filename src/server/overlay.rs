@@ -15,6 +15,9 @@ pub(super) struct Overlay {
     pub require_netbird: bool,
     /// A tag was asked for: the worker must join Tailscale.
     pub require_tailscale: bool,
+    /// The profile joins no overlay (`"overlays": false`): the controller
+    /// reaches its workers on their fixed address.
+    pub disabled: bool,
 }
 
 impl Overlay {
@@ -37,6 +40,20 @@ impl Overlay {
         tags: &[&str],
     ) -> Result<Self, String> {
         let options = &cfg["profiles"][profile];
+        if options["overlays"].as_bool() == Some(false) {
+            if !super::worker_ssh::fixed_addresses(cfg) {
+                return Err(format!(
+                    "profile {profile} joins no overlay, but fixedAddress is not set"
+                ));
+            }
+            if !groups.is_empty() || !tags.is_empty() {
+                return Err(format!("profile {profile} joins no overlay"));
+            }
+            return Ok(Self {
+                disabled: true,
+                ..Self::default()
+            });
+        }
         let mut overlay = Self::group(base);
         for group in strings(&options["netbird"]["groups"], "netbird.groups", profile)? {
             push(&mut overlay.netbird_groups, &group);
@@ -177,6 +194,19 @@ mod tests {
         );
         let error = Overlay::for_profile(&config(), "plain", "workers", &[], &["tag:staging"]);
         assert!(error.unwrap_err().contains("not allowed for profile plain"));
+    }
+
+    #[test]
+    fn a_profile_can_join_no_overlay_with_fixed_addresses() {
+        let mut cfg = config();
+        cfg["profiles"]["private"] = json!({"overlays": false});
+        let error = Overlay::for_profile(&cfg, "private", "workers", &[], &[]).unwrap_err();
+        assert!(error.contains("fixedAddress is not set"));
+        cfg["fixedAddress"] = json!(true);
+        let overlay = Overlay::for_profile(&cfg, "private", "workers", &[], &[]).unwrap();
+        assert!(overlay.disabled && overlay.netbird_groups.is_empty());
+        let error = Overlay::for_profile(&cfg, "private", "workers", &["staging"], &[]);
+        assert_eq!(error.unwrap_err(), "profile private joins no overlay");
     }
 
     #[test]

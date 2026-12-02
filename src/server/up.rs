@@ -375,7 +375,10 @@ pub(super) fn boot_diagnostics(cfg: &Value, compute: &OpenStack, id: &str, name:
     match worker_ssh::routes(cfg, name) {
         Ok((reachable, ips)) => {
             if ips.is_empty() {
-                out.push("  overlay: no NetBird peer or Tailscale device with this name".into());
+                out.push(
+                    "  overlay: no NetBird peer, Tailscale device or fixed address with this name"
+                        .into(),
+                );
             }
             for (overlay, ip) in &ips {
                 let ip = ip.as_str().unwrap_or_default();

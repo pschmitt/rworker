@@ -17,7 +17,7 @@ pub(super) fn list(cfg: &Value) -> Result<Value, String> {
     let (list, peers, devices) = std::thread::scope(|scope| {
         let peers = scope.spawn(|| netbird.peers());
         let devices = scope.spawn(|| tailscale_devices(cfg));
-        let list = compute.command(&[
+        let mut columns = vec![
             "server",
             "list",
             "-f",
@@ -36,7 +36,11 @@ pub(super) fn list(cfg: &Value) -> Result<Value, String> {
             "Availability Zone",
             "-c",
             "Flavor",
-        ]);
+        ];
+        if super::worker_ssh::fixed_addresses(cfg) {
+            columns.extend(["-c", "Networks"]);
+        }
+        let list = compute.command(&columns);
         let peers = peers.join().map_err(|_| "NetBird lookup thread failed")?;
         let devices = devices
             .join()
@@ -164,7 +168,7 @@ fn keep_addresses(workers: &mut [Value], previous: &[Value], failed: &[&str]) {
             }
         }
         if kept {
-            worker["ip"] = ["netbird", "tailscale"]
+            worker["ip"] = ["netbird", "tailscale", "fixed"]
                 .iter()
                 .find_map(|overlay| worker["ips"].get(overlay).cloned())
                 .unwrap_or_default();
@@ -213,8 +217,13 @@ fn info(
                 .filter_map(Value::as_str)
                 .find(|ip| ip.contains('.'))
         });
+    let fixed = super::worker_ssh::fixed_address(&detail["Networks"]).map(|ip| ip.to_string());
     let mut ips = serde_json::Map::new();
-    for (overlay, ip) in [("netbird", netbird), ("tailscale", tailscale)] {
+    for (overlay, ip) in [
+        ("netbird", netbird),
+        ("tailscale", tailscale),
+        ("fixed", fixed.as_deref()),
+    ] {
         if let Some(ip) = ip {
             ips.insert(overlay.into(), json!(ip));
         }
@@ -250,7 +259,7 @@ fn info(
         "niks3_token_expires_at": number("niks3_token_exp").unwrap_or_default() as i64,
         "grace_until": grace as i64,
         "max_lifetime_end": created.map_or(0, |value| (value + max.unwrap_or_default()) as i64),
-        "ip": netbird.or(tailscale),
+        "ip": netbird.or(tailscale).or(fixed.as_deref()),
         "ips": ips,
         "connected": peer.is_some_and(|p| p["connected"].as_bool() == Some(true))
             || device.is_some_and(|d| d["connectedToControl"].as_bool() == Some(true)),

@@ -33,16 +33,30 @@ pub fn agent_label(ctx: &Ctx, a: &Value) -> String {
     }
 }
 
-/// The worker's overlay addresses (NetBird, Tailscale), or its `ip`.
+/// The kinds of worker addresses in `ips`, in the order they are tried,
+/// with their display names.
+pub const ADDRESSES: [(&str, &str); 3] = [
+    ("netbird", "NetBird"),
+    ("tailscale", "Tailscale"),
+    ("fixed", "fixed"),
+];
+
+/// Where a worker's address `ip` comes from (NetBird, Tailscale, fixed).
+pub fn ip_source(w: &Value, ip: &str) -> Option<&'static str> {
+    ADDRESSES
+        .iter()
+        .find(|(key, _)| jq::path(w, &["ips", *key]).as_str() == Some(ip))
+        .map(|(_, label)| *label)
+}
+
+/// The worker's addresses (NetBird, Tailscale, fixed), or its `ip`.
 pub fn ips_label(w: &Value) -> Value {
-    let parts: Vec<String> = [
-        jq::path(w, &["ips", "netbird"]),
-        jq::path(w, &["ips", "tailscale"]),
-    ]
-    .into_iter()
-    .filter(|v| jq::truthy(v))
-    .map(jq::raw)
-    .collect();
+    let parts: Vec<String> = ADDRESSES
+        .iter()
+        .map(|(key, _)| jq::path(w, &["ips", *key]))
+        .filter(|v| jq::truthy(v))
+        .map(jq::raw)
+        .collect();
     let joined = parts.join(" ");
     if joined.is_empty() {
         get(w, "ip").clone()

@@ -338,9 +338,10 @@ fn ssh_port_open(ip: &str, timeout: Duration) -> bool {
     false
 }
 
-/// The address to reach a worker at. Workers join NetBird and Tailscale;
-/// one overlay can be down while the other works, so probe SSH on each
-/// known address (the recorded one first) and use the first that answers.
+/// The address to reach a worker at. Workers join NetBird and Tailscale
+/// (or are reached on their fixed address); one overlay can be down while
+/// the other works, so probe SSH on each known address (the recorded one
+/// first) and use the first that answers.
 /// Falls back to the recorded address, so ssh reports its own error.
 /// The account to log into a worker with: what this host remembered of it,
 /// else the legacy account of its kind.
@@ -373,11 +374,11 @@ pub fn worker_ip(ctx: &Ctx, name: &str) -> R<String> {
         }
     }
     let mut candidates: Vec<String> = Vec::new();
-    for v in [
-        jq::get(&state, "ip"),
-        jq::alt(jq::path(&state, &["ips", "netbird"]), &jq::NULL),
-        jq::alt(jq::path(&state, &["ips", "tailscale"]), &jq::NULL),
-    ] {
+    for v in std::iter::once(jq::get(&state, "ip")).chain(
+        crate::table::ADDRESSES
+            .iter()
+            .map(|(key, _)| jq::alt(jq::path(&state, &["ips", *key]), &jq::NULL)),
+    ) {
         if v.is_null() || v.as_str() == Some("") || v == &Value::Bool(false) {
             continue;
         }

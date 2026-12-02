@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Reach workers without an overlay: with `fixedAddress` the controller also uses each worker's OpenStack fixed address, and a profile with `"overlays": false` joins no overlay. `up` now names the overlay its address comes from instead of always saying NetBird.
+
 - Add NetBird groups and Tailscale tags per worker profile (`netbird.groups`, `tailscale.tags`), and `up --netbird-group` and `--tailscale-tag` (also `exec`, `ssh --create` and the MCP `up` tool) for the groups and tags a profile allows in `netbird.allowedGroups` and `tailscale.allowedTags`.
 
 - Add `nixosModules.workerControl`, included in `workerImageOpenStack`: worker images now take their name and the creator's SSH keys from the user-data, announce their host key on the serial console and join NetBird and Tailscale, so the public image works with `rworker up`. Set `netbirdManagementUrl` for a self-hosted NetBird.

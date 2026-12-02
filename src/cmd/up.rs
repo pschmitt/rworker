@@ -851,7 +851,14 @@ fn up_attempt(
     let rows = [
         (
             "IP",
-            format!("{} {}", paint(ctx, "36", &ip), paint(ctx, "2", "(NetBird)")),
+            match crate::table::ip_source(&info, &ip) {
+                Some(source) => format!(
+                    "{} {}",
+                    paint(ctx, "36", &ip),
+                    paint(ctx, "2", &format!("({source})"))
+                ),
+                None => paint(ctx, "36", &ip),
+            },
         ),
         (
             "User",

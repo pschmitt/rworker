@@ -89,7 +89,8 @@ it. At boot the worker:
   `rworker-tailscale-up`). The two joins are independent. A missing key
   skips that overlay.
 
-SSH is opened on the overlay interfaces. Disable an overlay you do not use
+SSH is opened on the overlay interfaces. For workers reached on their
+fixed address, see [Fixed addresses](overlays.md#fixed-addresses). Disable an overlay you do not use
 with `rworker.worker.control.netbird.enable = false` or
 `rworker.worker.control.tailscale.enable = false`. The other options are
 `rworker.worker.control.metadataUrl`, `netbird.clientName`, `netbird.port`

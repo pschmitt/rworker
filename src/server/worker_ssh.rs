@@ -319,7 +319,7 @@ pub(super) fn routes(settings: &Value, name: &str) -> Result<Routes, String> {
         // knows: "no address" must not look like "gone".
         Some(error) if routes.1.is_empty() => Err(error),
         Some(error) => {
-            eprintln!("{name}: using Tailscale only: {error}");
+            eprintln!("{name}: not using NetBird: {error}");
             Ok(routes)
         }
         None => Ok(routes),
@@ -355,12 +355,67 @@ fn lookup(settings: &Value, name: &str) -> (Routes, Option<String>) {
             Err(error) => eprintln!("Tailscale device lookup for {name}: {error}"),
         }
     }
-    let ips = [("netbird", primary), ("tailscale", secondary)]
+    let fixed = if fixed_addresses(settings) {
+        super::openstack::OpenStack::from_settings(settings)
+            .and_then(|compute| {
+                compute.command(&[
+                    "server",
+                    "show",
+                    "-f",
+                    "json",
+                    "-c",
+                    "addresses",
+                    "--",
+                    name,
+                ])
+            })
+            .map_err(|error| eprintln!("fixed address of {name}: {error}"))
+            .ok()
+            .and_then(|output| serde_json::from_slice::<Value>(&output).ok())
+            .and_then(|server| fixed_address(&server["addresses"]))
+            .map(IpAddr::V4)
+    } else {
+        None
+    };
+    let ips = [
+        ("netbird", primary),
+        ("tailscale", secondary),
+        ("fixed", fixed),
+    ]
+    .into_iter()
+    .filter_map(|(overlay, ip)| Some((overlay.into(), Value::String(ip?.to_string()))))
+    .collect();
+    let route = primary
         .into_iter()
-        .filter_map(|(overlay, ip)| Some((overlay.into(), Value::String(ip?.to_string()))))
-        .collect();
-    let route = primary.into_iter().chain(secondary).find(|ip| answers(*ip));
+        .chain(secondary)
+        .chain(fixed)
+        .find(|ip| answers(*ip));
     ((route, ips), peers.err())
+}
+
+/// Whether the controller reaches workers on their OpenStack fixed address
+/// (`fixedAddress`), next to the overlays.
+pub(super) fn fixed_addresses(settings: &Value) -> bool {
+    settings["fixedAddress"].as_bool() == Some(true)
+}
+
+/// The first IPv4 address of an OpenStack server's `addresses` (or a
+/// listing's `Networks`): `{"net": ["10.0.0.5", "fd00::5"]}`, or the older
+/// text form `net=10.0.0.5, fd00::5; other=...`.
+pub(super) fn fixed_address(addresses: &Value) -> Option<std::net::Ipv4Addr> {
+    match addresses {
+        Value::Object(networks) => networks
+            .values()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|ip| ip.parse().ok()),
+        Value::String(text) => text
+            .split([';', ','])
+            .map(|part| part.rsplit('=').next().unwrap_or(part).trim())
+            .find_map(|ip| ip.parse().ok()),
+        _ => None,
+    }
 }
 
 /// Whether a worker is in use; `None` if it could not be reached. An error
@@ -462,6 +517,22 @@ mod route_tests {
         assert!(routes(&settings, "adhoc-1").is_err());
         assert!(activity(&settings, "adhoc-1", "key", false).is_err());
         assert!(activity(&settings, "adhoc-1", "key", true).is_err());
+    }
+
+    #[test]
+    fn fixed_addresses_take_the_first_ipv4() {
+        let ip = |text: &str| fixed_address(&serde_json::from_str(text).unwrap());
+        assert_eq!(
+            ip(r#"{"tenant": ["fd00::5", "10.0.0.5"]}"#),
+            Some([10, 0, 0, 5].into())
+        );
+        assert_eq!(
+            ip(r#""tenant=fd00::5, 10.0.0.6; other=192.0.2.1""#),
+            Some([10, 0, 0, 6].into())
+        );
+        assert_eq!(ip(r#"{"tenant": []}"#), None);
+        assert_eq!(ip("null"), None);
+        assert!(!fixed_addresses(&json!({"fixedAddress": "yes"})));
     }
 
     #[test]
