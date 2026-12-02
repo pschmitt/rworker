@@ -294,10 +294,10 @@ a.name, .banner a { text-decoration: none; }
 .pool-member .muted { font-size: 12px; }
 
 /* Worker detail */
-.detail-head { display: grid; gap: 14px; padding: 16px 22px 0; }
+.detail-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px 22px 0; }
 .detail-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
 .detail-title > .tile { width: 44px; height: 44px; border-radius: 11px; font-size: 21px; }
-.detail-name { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; }
+.detail-name { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; flex: 1 1 260px; min-width: 0; }
 .detail-name > div { overflow: hidden; }
 .detail-name > div > .pill, .detail-name > div > .btn { flex: none; }
 .detail-name > div { display: flex; align-items: center; gap: 8px; min-width: 0; }

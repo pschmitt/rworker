@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- On phones, the web console's worker page fits the screen again: long topics and facts are cut off with an ellipsis instead of widening the page and shifting it sideways.
+
 - Add `--local` (or `RWORKER_LOCAL=1`) to `start`, `jobs`, `ps`, `logs`, `wait` and `register`: run the job manager on this machine instead of a worker over SSH, for example on a worker itself.
 
 - Add `rworker wait WORKER [JOB]` and the MCP `wait` tool: block until a job ends, show its last log lines and exit with its status, instead of polling `jobs` or `logs`.
