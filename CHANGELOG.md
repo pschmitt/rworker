@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `sync` includes nested directories named `target`, while still excluding the root Rust build directory.
+
 - `logs WORKER [JOB] -f` (and the TUI's log views) print the worker's lifecycle events like `logs -f` does, and end once the worker is deleted. `events` takes `--worker` and `--job`.
 
 - In the TUI, the job list of a deleted worker shows that the worker is gone instead of an error, with a status message when a viewed worker is being deleted or gone.

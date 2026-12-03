@@ -333,7 +333,7 @@ pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
                 "-a",
                 "--delete",
                 "--exclude",
-                "target/",
+                "/target/",
                 "--exclude",
                 ".direnv/",
             ])
