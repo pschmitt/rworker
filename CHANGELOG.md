@@ -86,6 +86,8 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- The NixOS module rate-limits the public runner API endpoints (10 requests per second per address, burst 20, answered with 429).
+
 - The number of Nix build users in the GitLab lease image is an argument (`lease-image.override { buildUsers = 16; }`) instead of a fixed four.
 
 - The CI job agent checks that the public keys of a controller assignment are plain `ssh-*` lines (no key options, no extra lines) before authorizing them, and starts the Nix daemon of a GitLab lease with a minimal environment instead of the gateway key and job tokens.

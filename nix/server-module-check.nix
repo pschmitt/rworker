@@ -182,6 +182,10 @@ assert
       services.rworker.gitlabCi.serverName = nixpkgs.lib.mkForce "runner.example.com";
     })
   ) == 1;
+assert pkgs.lib.hasInfix "zone=rworker_github_agent:1m" config.services.nginx.appendHttpConfig;
+assert pkgs.lib.hasInfix "zone=rworker_gitlab_agent:1m" config.services.nginx.appendHttpConfig;
+assert pkgs.lib.hasInfix "limit_req zone=rworker_github_agent"
+  config.services.nginx.virtualHosts."runner.example.com".locations."/v1/agent/jobs/".extraConfig;
 assert config.services.nginx.virtualHosts."runner.example.com".forceSSL;
 assert pkgs.lib.hasInfix "PermitListen 127.0.0.1:*" config.services.openssh.extraConfig;
 assert config.nix.distributedBuilds;

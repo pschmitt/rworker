@@ -827,6 +827,11 @@ in
             };
             services.nginx = {
               enable = true;
+              # The runner endpoint is public. A runner polls every few
+              # seconds, so this only stops floods from one address.
+              appendHttpConfig = ''
+                limit_req_zone $binary_remote_addr zone=rworker_${provider}_agent:1m rate=10r/s;
+              '';
               virtualHosts.${options.serverName} = {
                 forceSSL = true;
                 enableACME = true;
@@ -834,7 +839,11 @@ in
                   "/".return = "404";
                   "/v1/agent/jobs/" = {
                     proxyPass = "http://unix:${apiSocket}:";
-                    extraConfig = "client_max_body_size 4k;";
+                    extraConfig = ''
+                      client_max_body_size 4k;
+                      limit_req zone=rworker_${provider}_agent burst=20 nodelay;
+                      limit_req_status 429;
+                    '';
                   };
                 };
               };
