@@ -96,6 +96,7 @@ rworker down "$w"                                    # delete it
 | [GitLab CI workers](docs/gitlab-ci.md) | Runner requirements, pipeline authentication, and SSH leases |
 | [OCI client image](docs/oci-client.md) | Run the rworker client from a CI job |
 | [Nix](docs/nix.md) | Flake outputs, overlay options, the web console and MCP server |
+| [Server module](docs/server-module.md) | `services.rworker` options: reaper, autoscalers, log cache, operator keys |
 | [On-demand Nix builders](docs/nix-builders.md) | Gateway, machines entry and worker leases |
 | [Worker images](docs/images.md) | Building, uploading and booting worker images |
 | [Overlay networks](docs/overlays.md) | NetBird and Tailscale settings of the controller |

@@ -6,8 +6,12 @@ cargo test                      # unit tests, including the spec check
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo deny check
-nix flake check                 # package, inventory API, MCP test (on a build host)
+nix flake check --option allow-import-from-derivation true   # package, inventory API, MCP test (on a build host)
 ```
+
+The `hydraJobs` output imports from a derivation, so a plain `nix flake check`
+stops before it builds the checks; the option lets it continue. Run it on a
+build host, not on a laptop.
 
 ## The command spec
 

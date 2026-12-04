@@ -6,16 +6,32 @@
 nix build github:pschmitt/rworker               # the client with its completions
 nix run github:pschmitt/rworker -- help
 nix develop                                     # cargo, clippy, rustfmt, cargo-deny, the harness's tools
-nix flake check                                 # unit tests, inventory API, MCP test
+nix flake check --option allow-import-from-derivation true   # unit tests, inventory API, MCP test
 ```
 
-- `packages.<system>.rworker` (also `default`), for x86_64-linux and
-  aarch64-linux; `packages.<system>.rworker-mcp` is the MCP server (also
-  `rworker.mcp`).
-- `packages.<system>.client-image` builds the [OCI client image](oci-client.md).
-- `overlays.default` adds `pkgs.rworker`.
-- `homeModules.default` (also `homeManagerModules.default`): the
-  [Home Manager module](#home-manager-module).
+The `hydraJobs` output imports from a derivation, so a plain `nix flake check`
+stops before it builds the checks. Add the option, and run it on a build host.
+
+Every system output exists for x86_64-linux and aarch64-linux.
+
+| Output | What it is |
+| --- | --- |
+| `packages.<system>.rworker` (also `default`) | The client, with the server and the completions |
+| `packages.<system>.rworker-mcp` | The MCP server (also `rworker.mcp`) |
+| `packages.<system>.client-image` | The [OCI client image](oci-client.md) |
+| `packages.<system>.lease-image` | The image the GitHub Actions and GitLab CI lease jobs run in |
+| `packages.<system>.server-module` | The evaluation check of the server module, as a package |
+| `apps.<system>.default` | `rworker` for `nix run` |
+| `checks.<system>.*` | `rworker` (unit tests), `server-module`, `inventory-cache`, `github-leases`, `github-app-token`, `hm-module`, `mcp` and `worker-control` |
+| `devShells.<system>.default` | cargo, clippy, rustfmt, cargo-deny, nixfmt, statix and the test tools |
+| `formatter.<system>` | `nixfmt` |
+| `nixosModules.default` | The controller, `services.rworker` ([options](server-module.md)) |
+| `nixosModules.workerImage`, `workerControl`, `workerImageOpenStack` | The [worker image](images.md) and the units that join it to a controller |
+| `nixosConfigurations.rworker` | The OpenStack worker image |
+| `homeModules.default` (also `rworker` and `homeManagerModules.default`) | The [Home Manager module](#home-manager-module) |
+| `overlays.default` | Adds `pkgs.rworker` |
+| `hydraJobs` | `packages` and `checks` of both systems, for the CI builders |
+| `circus.consumerBuilds` | What the Circus builder builds for the consuming NixOS configuration |
 
 The package is built with [crane](https://github.com/ipetkov/crane): its
 dependencies are a derivation of their own, so source changes and version
@@ -129,8 +145,11 @@ For an independently configured HTTPS reverse proxy, set `web.origin` to its
 exact public origin and proxy the Unix socket with authentication on all routes.
 To reuse the proxy session for one operator, set `web.proxyUser`. The proxy must
 strip any incoming `Remote-User` header and replace it with the identity from its
-own authentication check. Only the proxy and trusted local accounts should have
-access to the Unix socket. Optionally set `web.signOutUrl` to the sign-out page
+own authentication check. The controller trusts that header completely: a
+client that reaches the socket without the proxy can name itself the operator.
+The socket is mode 0660, so every member of its group (`rworker-inventory-api`,
+or `services.rworker.group` without `api.https`) can do that. Keep the group
+down to the proxy and trusted local accounts. Optionally set `web.signOutUrl` to the sign-out page
 of the identity provider. If you configure your own reverse proxy, enable
 WebSocket upgrades on `/v1/ui/follow/` and `/v1/ui/updates` for live logs and
 inventory notifications. The interactive SSH terminal also uses the
