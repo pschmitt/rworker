@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The NixOS module runs `rworker-github-token` as the rworker service account in a sandbox instead of as root.
+
 - The MCP server refuses worker names, job names and paths that start with `-`, so a model cannot turn a name like `--all` into a CLI option.
 
 - `sync` accepts `--wait` after the source, and refuses to mirror into `/` or the login's home, a destination that looks like an option, or a source that does not resolve.

@@ -840,7 +840,27 @@ in
               ];
               serviceConfig = {
                 Type = "oneshot";
+                # The App private key arrives through LoadCredential, which
+                # needs no root: run as the service account, sandboxed.
+                User = cfg.user;
                 Group = cfg.group;
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                ProtectKernelTunables = true;
+                ProtectKernelModules = true;
+                ProtectControlGroups = true;
+                RestrictAddressFamilies = [
+                  "AF_INET"
+                  "AF_INET6"
+                  "AF_UNIX"
+                ];
+                RestrictNamespaces = true;
+                LockPersonality = true;
+                CapabilityBoundingSet = "";
+                SystemCallArchitectures = "native";
+                SystemCallFilter = [ "@system-service" ];
                 ExecStart = refreshScript;
                 LoadCredential = [
                   "app-id:${app.idFile}"
