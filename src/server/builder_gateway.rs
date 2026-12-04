@@ -214,6 +214,21 @@ fn pending_lease(name: &str, owner: &str, profile: &str, ttl_seconds: u64) -> Va
     })
 }
 
+/// The pending record of a hosted lease, written as soon as the lease exists.
+/// `remove` ends it by its id like a ready one.
+fn pending_hosted_lease(
+    id: &str,
+    name: &str,
+    owner: &str,
+    profile: &str,
+    ttl_seconds: u64,
+) -> Value {
+    let mut lease = pending_lease(name, owner, profile, ttl_seconds);
+    lease["kind"] = json!("github");
+    lease["id"] = json!(id);
+    lease
+}
+
 fn pending(lease: &Value) -> bool {
     lease["pending"] == true
 }
@@ -454,9 +469,12 @@ fn controller_public_key(settings: &Value) -> Result<String, Box<dyn std::error:
     Ok(std::str::from_utf8(&key.stdout)?.trim().to_owned())
 }
 
-/// Start a hosted lease and wait until its relay endpoint is ready.
+/// Start a hosted lease and wait until its relay endpoint is ready. The lease
+/// is recorded as pending in `directory` as soon as it exists, so that a
+/// process that dies while waiting leaves a record that ends it.
 fn hosted_up(
     settings: &Value,
+    directory: &Path,
     profile: &Profile,
     ttl: &str,
     owner: &str,
@@ -482,6 +500,21 @@ fn hosted_up(
         Forge::GitHub.prefix(),
         lease["worker_suffix"].as_str().unwrap_or(&id)
     );
+    let end = || {
+        super::github_leases::run(
+            settings,
+            Forge::GitHub,
+            "down",
+            &[id.clone(), owner.to_owned()],
+        )
+    };
+    if let Err(error) = save(
+        directory,
+        &pending_hosted_lease(&id, &name, owner, profile.name, ttl),
+    ) {
+        let _ = end();
+        return Err(error.into());
+    }
     let deadline = now() + HOSTED_START_SECONDS;
     loop {
         match super::github_leases::run(
@@ -507,18 +540,18 @@ fn hosted_up(
                     }));
                 }
                 if matches!(status["state"].as_str(), Some("ended" | "cancelling")) {
+                    // Nothing left to end.
+                    let _ = fs::remove_file(directory.join("lease.json"));
                     return Err(format!("hosted lease {name} ended before it was ready").into());
                 }
             }
             Err(error) => eprintln!("Hosted lease {name}: {error}"),
         }
         if now() >= deadline {
-            let _ = super::github_leases::run(
-                settings,
-                Forge::GitHub,
-                "down",
-                &[id.clone(), owner.to_owned()],
-            );
+            // If ending it fails, the pending record stays for the reaper.
+            if end().is_ok() {
+                let _ = fs::remove_file(directory.join("lease.json"));
+            }
             return Err(format!("hosted lease {name} was not ready in time").into());
         }
         std::thread::sleep(Duration::from_secs(5));
@@ -539,8 +572,9 @@ trait Workers {
     ) -> Result<(), Box<dyn std::error::Error>>;
 
     /// Lease a new worker for `target`. An OpenStack worker is recorded as a
-    /// pending lease in `directory` before it is created, so that a process
-    /// that dies in the middle leaves a trace naming the worker.
+    /// pending lease in `directory` before it is created, a hosted lease as
+    /// soon as it exists, so that a process that dies in the middle leaves a
+    /// trace naming the worker.
     fn provision(
         &self,
         settings: &Value,
@@ -586,7 +620,7 @@ impl Workers for Live {
     ) -> Result<Value, Box<dyn std::error::Error>> {
         Ok(match target {
             Target::Hosted(profile) => {
-                let lease = hosted_up(settings, profile, ttl, owner)?;
+                let lease = hosted_up(settings, directory, profile, ttl, owner)?;
                 inventory_cache::invalidate_current();
                 lease
             }
@@ -858,6 +892,17 @@ mod tests {
         assert!(client_preface(b"192.0.2.1 shell:sh\n".as_slice()).is_err());
         assert!(client_preface(b"192.0.2.1 profile:a b\n".as_slice()).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_pending_hosted_lease_names_what_remove_needs_to_end_it() {
+        let lease = pending_hosted_lease("0123abcd", "gha-0123abcd", "alice@host", "gh-x64", 600);
+        assert!(pending(&lease));
+        assert!(hosted(&lease));
+        assert_eq!(setting(&lease, "id").unwrap(), "0123abcd");
+        assert_eq!(setting(&lease, "owner").unwrap(), "alice@host");
+        assert!(lease["expires_at"].as_u64().unwrap() > now() + 600);
+        assert!(connection(&lease).is_err());
     }
 
     #[test]
