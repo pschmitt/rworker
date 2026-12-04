@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `sync` accepts `--wait` after the source, and refuses to mirror into `/` or the login's home, a destination that looks like an option, or a source that does not resolve.
+
 - `exec` exits 1 when a `--fetch` fails after a successful command (with `fetch_failed` in `--json`, and `--keep-on-failure` keeps the worker), and a SIGTERM reaches the running command, so `timeout` or `kill` deletes the worker right away instead of after the command ends.
 
 - The web console's update socket requires the console token (or the proxy user) like the log and terminal sockets, and at most 32 are open at a time.

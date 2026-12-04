@@ -300,13 +300,36 @@ pub fn cmd_ssh(ctx: &Ctx, args: &[String]) -> R {
     crate::ctx::status(proc::run(ctx, &mut cmd)?)
 }
 
+/// `--wait [SECONDS]` anywhere: unlike `ssh` and `start`, `sync` has no
+/// remote command whose own `--wait` must be left alone.
+fn take_wait_anywhere(args: &[String]) -> (Vec<String>, Option<Option<u64>>) {
+    let mut rest = Vec::new();
+    let mut wait = None;
+    let mut args = args.iter().peekable();
+    while let Some(arg) = args.next() {
+        if arg == "--wait" {
+            wait = Some(
+                args.next_if(|next| next.parse::<u64>().is_ok())
+                    .and_then(|n| n.parse().ok()),
+            );
+        } else {
+            rest.push(arg.clone());
+        }
+    }
+    (rest, wait)
+}
+
 pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
-    let (args, wait) = take_wait(args);
+    let (args, wait) = take_wait_anywhere(args);
     let target = args.first().cloned().unwrap_or_default();
     let src = args.get(1).cloned().unwrap_or_default();
     let mut dest = args.get(2).cloned().unwrap_or_default();
-    if target.is_empty() || src.is_empty() {
+    if target.is_empty() || src.is_empty() || args.len() > 3 {
         crate::help::show(ctx, "sync");
+        return Err(Fail(2));
+    }
+    if dest.starts_with('-') {
+        ctx.err(&format!("Unknown option: {dest}"));
         return Err(Fail(2));
     }
     if let Some(timeout) = wait {
@@ -321,10 +344,22 @@ pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
             Some(b) => b,
             None => {
                 ctx.err(&format!("realpath: {src}: No such file or directory"));
-                String::new()
+                return Err(Fail(1));
             }
         };
     }
+    if !safe_sync_dest(&dest) {
+        // rsync --delete would empty the login's home or the whole disk.
+        ctx.err(&format!(
+            "Refusing to mirror into {dest:?}; name a directory below the home"
+        ));
+        return Err(Fail(2));
+    }
+    let src = if src.starts_with('-') {
+        format!("./{src}")
+    } else {
+        src
+    };
     let src_dir = format!("{}/", src.strip_suffix('/').unwrap_or(&src));
     let code = proc::run(
         ctx,
@@ -357,6 +392,16 @@ pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
         );
     }
     Ok(())
+}
+
+/// Whether DEST (relative to the login's home, or absolute) names a directory
+/// that `sync --delete` may mirror into.
+fn safe_sync_dest(dest: &str) -> bool {
+    let trimmed = dest.trim_matches('/');
+    !trimmed.is_empty()
+        && !trimmed
+            .split('/')
+            .all(|part| matches!(part, "" | "." | ".." | "~"))
 }
 
 /// `basename "$(realpath SRC)"`: GNU realpath accepts a missing last
@@ -439,7 +484,34 @@ pub fn cmd_cp(ctx: &Ctx, args: &[String]) -> R {
 
 #[cfg(test)]
 mod ssh_wait_tests {
-    use super::take_wait;
+    use super::{safe_sync_dest, take_wait, take_wait_anywhere};
+
+    #[test]
+    fn sync_takes_wait_after_the_source_too() {
+        let strings = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            take_wait_anywhere(&strings(&["w", "src", "--wait"])),
+            (strings(&["w", "src"]), Some(None))
+        );
+        assert_eq!(
+            take_wait_anywhere(&strings(&["w", "src", "dest", "--wait", "30"])),
+            (strings(&["w", "src", "dest"]), Some(Some(30)))
+        );
+        assert_eq!(
+            take_wait_anywhere(&strings(&["w", "src"])),
+            (strings(&["w", "src"]), None)
+        );
+    }
+
+    #[test]
+    fn sync_refuses_to_mirror_into_the_home_or_root() {
+        for dest in ["/", "", ".", "./", "..", "~", "//", "./.."] {
+            assert!(!safe_sync_dest(dest), "{dest:?}");
+        }
+        for dest in ["rworker", "src/app", "/tmp/x", "./repo"] {
+            assert!(safe_sync_dest(dest), "{dest:?}");
+        }
+    }
 
     #[test]
     fn wait_is_only_consumed_before_the_remote_command() {
