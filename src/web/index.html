@@ -13,11 +13,7 @@
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="rworker">
-  <!-- Vendored xterm.js 6.0.0 and addon-fit 0.11.0, distributed under MIT. -->
-  <link rel="stylesheet" href="/assets/xterm.css">
   <link rel="stylesheet" href="/assets/app.css">
-  <script defer src="/assets/xterm.js"></script>
-  <script defer src="/assets/xterm-fit.js"></script>
   <script defer src="/assets/app.js"></script>
 </head>
 <body>
@@ -195,12 +191,9 @@
   <dialog id="terminal-dialog" aria-labelledby="terminal-title">
     <header>
       <svg class="i"><use href="#i-terminal"/></svg>
-      <div><h2 id="terminal-title"></h2><p id="terminal-status" role="status"></p></div>
-      <button type="button" class="btn sm" id="terminal-fullscreen" aria-pressed="false" title="Full screen, and send every key to the terminal, including browser shortcuts such as Ctrl+W, where the browser allows it. Hold Esc to leave."><svg class="i"><use href="#i-keyboard"/></svg><span>Capture all keys</span></button>
+      <h2 id="terminal-title"></h2>
       <button type="button" class="btn quiet icon" id="terminal-close" aria-label="Close SSH"><svg class="i"><use href="#i-x"/></svg></button>
     </header>
-    <div class="term-keys" id="term-keys" role="toolbar" aria-label="Special keys"></div>
-    <div id="terminal-screen"></div>
   </dialog>
 
   <dialog id="palette" class="palette" aria-label="Command palette">

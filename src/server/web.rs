@@ -2,8 +2,9 @@
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State, ws::WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, Path, Request, State, ws::WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
@@ -47,7 +48,11 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
     if std::env::var_os("RWORKER_WEB_TOKEN_FILE").is_none() {
         return router;
     }
-    router
+    router.merge(console_routes().layer(middleware::from_fn(security_headers)))
+}
+
+fn console_routes() -> Router<PathBuf> {
+    Router::new()
         .route(
             "/",
             get(|headers: HeaderMap| async move {
@@ -55,6 +60,26 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
                     &headers,
                     "text/html; charset=utf-8",
                     include_str!("../web/index.html"),
+                )
+            }),
+        )
+        .route(
+            "/terminal",
+            get(|headers: HeaderMap| async move {
+                asset(
+                    &headers,
+                    "text/html; charset=utf-8",
+                    include_str!("../web/terminal.html"),
+                )
+            }),
+        )
+        .route(
+            "/assets/terminal.js",
+            get(|headers: HeaderMap| async move {
+                asset(
+                    &headers,
+                    "text/javascript; charset=utf-8",
+                    include_str!("../web/terminal.js"),
                 )
             }),
         )
@@ -313,7 +338,38 @@ fn same_origin(headers: &HeaderMap) -> bool {
         .is_some_and(|(provided, configured)| provided == configured)
 }
 
-const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+/// The SSH terminal document: xterm.js injects inline `<style>` elements and
+/// cannot use a nonce, so only this page may, and only the console may frame it.
+const TERMINAL_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'";
+
+fn policy_for(path: &str) -> &'static str {
+    if path == "/terminal" {
+        TERMINAL_CSP
+    } else {
+        CONSOLE_CSP
+    }
+}
+
+/// The one place the console's security headers are set, for every route.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let policy = policy_for(request.uri().path());
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static(policy),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
 
 fn asset(headers: &HeaderMap, content_type: &'static str, body: &'static str) -> Response {
     binary(headers, content_type, body.as_bytes())
@@ -333,12 +389,7 @@ fn binary(headers: &HeaderMap, content_type: &'static str, body: &'static [u8]) 
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|given| given.split(',').any(|item| item.trim() == tag));
-    let common = [
-        (header::CACHE_CONTROL, "no-cache"),
-        (header::CONTENT_SECURITY_POLICY, CONSOLE_CSP),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::REFERRER_POLICY, "no-referrer"),
-    ];
+    let common = [(header::CACHE_CONTROL, "no-cache")];
     // The unchanged assets (489 KB of xterm.js among them) are revalidated,
     // not downloaded again.
     if fresh {
@@ -361,7 +412,6 @@ fn reply(status: StatusCode, data: Value) -> Response {
         [
             (header::CONTENT_TYPE, "application/json"),
             (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         data.to_string(),
     )
@@ -1107,13 +1157,17 @@ mod tests {
         let again = asset(&headers, "text/css", "body {}");
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(again.headers()[header::ETAG], tag);
-        assert!(
-            again
-                .headers()
-                .contains_key(header::CONTENT_SECURITY_POLICY)
-        );
         let changed = asset(&headers, "text/css", "body { margin: 0 }");
         assert_eq!(changed.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn only_the_terminal_document_may_use_inline_style_elements() {
+        assert!(!policy_for("/").contains("unsafe-inline"));
+        assert!(!policy_for("/assets/app.js").contains("unsafe-inline"));
+        assert!(policy_for("/terminal").contains("style-src-elem 'self' 'unsafe-inline'"));
+        assert!(policy_for("/terminal").contains("frame-ancestors 'self'"));
+        assert!(policy_for("/").contains("frame-ancestors 'none'"));
     }
 
     #[test]
