@@ -644,7 +644,8 @@ impl Redactor {
 }
 
 /// A short text (for example a command's error output) with secrets masked
-/// as in redacted logs.
+/// as in redacted logs. Only the web console uses it outside the tests.
+#[cfg(any(feature = "web", test))]
 pub(crate) fn redact_text(text: &str) -> String {
     let mut redactor = Redactor {
         in_private_key: false,
