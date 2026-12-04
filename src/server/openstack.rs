@@ -29,8 +29,10 @@ impl OpenStack {
     }
 
     pub(super) fn command(&self, args: &[&str]) -> Result<Vec<u8>, String> {
-        let mut command = Command::new("openstack");
+        // A hung API call must not block the controller forever.
+        let mut command = Command::new("timeout");
         command
+            .args(["--kill-after=5", "120", "openstack"])
             .args(args)
             .stdin(Stdio::null())
             .stderr(Stdio::null())

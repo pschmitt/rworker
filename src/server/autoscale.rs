@@ -38,7 +38,8 @@ impl Demand {
                         .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
             })
             .ok_or("Expected a PostgreSQL local socket URI (postgresql:///DATABASE?host=/PATH)")?;
-        let output = Command::new("psql")
+        let output = Command::new("timeout")
+            .args(["--kill-after=5", "30", "psql"])
             .args([
                 "--no-psqlrc",
                 "--no-password",
@@ -50,6 +51,8 @@ impl Demand {
             ])
             .env("PGDATABASE", database)
             .env("PGHOST", socket)
+            .env("PGCONNECT_TIMEOUT", "10")
+            .env("PGOPTIONS", "-c statement_timeout=15000")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()

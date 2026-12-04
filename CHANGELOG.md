@@ -3,6 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+- The controller bounds its `openstack` calls (120 s) and the nixbot demand query (connect, statement and total timeouts), so a hung provider or database can no longer stall it.
+
 - The topic of a CI lease is sanitized like other worker topics, so terminal escape and control characters no longer reach the TUI and web console.
 
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
