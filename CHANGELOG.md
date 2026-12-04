@@ -3,6 +3,7 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+
 - Temporary `known_hosts.<id>` files left in the state directory by a killed controller are removed after an hour.
 
 - `reap` removes CI lease directories and their name aliases a week after they expired (keeping the newest disk observation per profile), so the lease state no longer grows without bound.
@@ -28,6 +29,7 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+
 - The console's assets carry an ETag, so a reload revalidates them with a 304 instead of downloading them again.
 
 - Buttons, filter chips, tabs and palette rows are at least 44 px on touch screens.
@@ -59,6 +61,7 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+
 - The TUI reads at most 256 KiB of a line without a newline at a time, so a noisy child cannot grow its buffer without bound.
 
 - `exec` says "a job named exec already exists on this worker" instead of a bare `mv` error when the job name is taken, and `setup nix builder` refuses an identity path with whitespace, which a builders line cannot hold.
@@ -86,6 +89,7 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+
 - The NixOS module rate-limits the public runner API endpoints (10 requests per second per address, burst 20, answered with 429).
 
 - The number of Nix build users in the GitLab lease image is an argument (`lease-image.override { buildUsers = 16; }`) instead of a fixed four.
