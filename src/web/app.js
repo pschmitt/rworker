@@ -2192,7 +2192,23 @@ function ansiInto(target, text, st) {
   target.append(fragment);
 }
 
-function setLog(text, { keepEnd = true } = {}) {
+// Drops the first COUNT characters of the rendered log, whole nodes where
+// possible, so a full window sheds old lines without a re-render.
+function trimLogHead(pre, count) {
+  while (count > 0) {
+    let leaf = pre.firstChild;
+    if (!leaf) return;
+    while (leaf.firstChild) leaf = leaf.firstChild;
+    if (leaf.nodeType === Node.TEXT_NODE && leaf.length > count) { leaf.deleteData(0, count); return; }
+    if (leaf.nodeType === Node.TEXT_NODE) count -= leaf.length;
+    while (leaf !== pre && leaf.parentNode !== pre && leaf.parentNode.childNodes.length === 1) leaf = leaf.parentNode;
+    leaf.remove();
+  }
+}
+
+// DELTA, when the text only slid (DROPPED characters gone from the front,
+// the rest appended), lets a full window update in place.
+function setLog(text, { keepEnd = true, delta = null } = {}) {
   state.logText = text;
   const { pre, jump } = logElements();
   if (!pre) return;
@@ -2222,6 +2238,12 @@ function setLog(text, { keepEnd = true } = {}) {
     pre.dataset.mode = "filter";
   } else if (pre.dataset.mode === "full" && safe.startsWith(state.logRendered)) {
     ansiInto(pre, safe.slice(state.logRendered.length), state.logSgr);
+    state.logRendered = safe;
+  } else if (pre.dataset.mode === "full" && delta && delta.dropped > 0 && delta.dropped <= state.logRendered.length
+    && safe.startsWith(state.logRendered.slice(delta.dropped))) {
+    const kept = state.logRendered.length - delta.dropped;
+    trimLogHead(pre, delta.dropped);
+    ansiInto(pre, safe.slice(kept), state.logSgr);
     state.logRendered = safe;
   } else {
     pre.replaceChildren();
@@ -2354,14 +2376,18 @@ function followLogs(path) {
   socket.onmessage = ({data}) => {
     if (logSocket !== socket) return;
     logBackoff = 2000;
+    let delta = null;
     if (typeof data === "string") {
       buffer = JSON.parse(data).snapshot;
       liveIndicator("Cached");
     } else {
-      buffer = (buffer + decoder.decode(data, {stream: true})).slice(-262144);
+      const joined = buffer + decoder.decode(data, {stream: true});
+      const dropped = Math.max(0, joined.length - 262144);
+      buffer = joined.slice(dropped);
+      delta = { dropped };
       liveIndicator("Live", "on");
     }
-    setLog(buffer);
+    setLog(buffer, { delta });
   };
   socket.onclose = (event) => {
     if (logSocket !== socket) return;
