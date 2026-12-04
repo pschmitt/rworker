@@ -18,6 +18,8 @@ mod terminal;
 
 const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 static REQUESTS: Semaphore = Semaphore::const_new(8);
+/// How long a request waits for a free slot before the console is "busy".
+const QUEUE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// Open update sockets; each polls the inventory every 250 ms.
 static UPDATES: Semaphore = Semaphore::const_new(32);
 
@@ -409,12 +411,16 @@ fn command_detail(stderr: &[u8]) -> String {
 }
 
 async fn run(args: Vec<String>, seconds: u16) -> Result<String, RunFailure> {
-    let permit = REQUESTS.try_acquire().map_err(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Console is busy. Try again shortly.",
-        )
-    })?;
+    // Queue briefly: a create in flight must not turn a second tab's reads
+    // into "busy" at once.
+    let busy = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Console is busy. Try again shortly.",
+    );
+    let permit = tokio::time::timeout(QUEUE_WAIT, REQUESTS.acquire())
+        .await
+        .map_err(|_| busy)?
+        .map_err(|_| busy)?;
     let command_error = (
         StatusCode::BAD_GATEWAY,
         "The controller did not complete the request.",
