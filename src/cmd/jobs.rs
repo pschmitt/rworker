@@ -782,7 +782,7 @@ pub fn cached_jobs_command() -> R {
 fn cached_snapshot(ctx: &Ctx) -> Option<JobSnapshot> {
     // On the control host itself, read the file instead of SSH to it.
     if std::env::var_os("RWORKER_CONTROL_SOCKET").is_some() {
-        let cache = fresh_job_cache()?;
+        let cache = fresh_job_cache().filter(|cache| cache.operator == login_name())?;
         return Some(JobSnapshot::from_cache(&cache));
     }
     let output = state::control_ssh_cmd(ctx, &["__cached-jobs"])
@@ -1145,6 +1145,9 @@ fn logs_all_follow(
         events = cmd.spawn().ok();
     }
     let mut followers: BTreeMap<String, Child> = BTreeMap::new();
+    // Workers followed before: a respawned follower must not print the last
+    // N lines again.
+    let mut followed_before: BTreeSet<String> = BTreeSet::new();
     let (mut last_key, mut last_at) = (String::new(), 0i64);
     let stop = |followers: &mut BTreeMap<String, Child>, events: &mut Option<Child>| {
         for c in followers.values_mut() {
@@ -1187,7 +1190,15 @@ fn logs_all_follow(
             }
             followers.remove(&w);
             let mut cmd = self_command(ctx);
-            cmd.args(["__jobs-remote", "logs", &w, "--lines", lines, "--follow"]);
+            let first = followed_before.insert(w.clone());
+            cmd.args([
+                "__jobs-remote",
+                "logs",
+                &w,
+                "--lines",
+                if first { lines } else { "0" },
+                "--follow",
+            ]);
             if quiet {
                 cmd.arg("--quiet");
             }

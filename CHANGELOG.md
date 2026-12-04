@@ -59,6 +59,8 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- A respawned `logs -f` follower (all workers) no longer prints the last lines again, and the control socket path of the job cache checks the operator like the SSH path does.
+
 - `logs -f` no longer leaves `tail -f` running on the worker after it ends; `logs` skips a job whose log file is gone instead of failing for all jobs; a `--lines`, `--name`, `--topic`, `--workdir`, `--timeout` or `--worker-prefix` without a value reports it instead of "unbound variable".
 
 - The per-worker state files are written atomically, so a concurrent `ls` or `ssh` no longer reads half a file.
