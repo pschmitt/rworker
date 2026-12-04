@@ -43,6 +43,21 @@ impl FakeCloud {
         self
     }
 
+    /// Answer `server create` with this body instead of the new server's id.
+    pub fn answering_create_with(self, body: &str) -> Self {
+        self.0.borrow_mut().create_response = Some(body.into());
+        self
+    }
+
+    /// Fail every command that starts with these arguments.
+    pub fn failing(self, prefix: &[&str]) -> Self {
+        self.0
+            .borrow_mut()
+            .failing
+            .push(prefix.iter().map(|word| (*word).into()).collect());
+        self
+    }
+
     /// Names of the servers that exist.
     pub fn names(&self) -> Vec<String> {
         let state = self.0.borrow();
@@ -69,6 +84,22 @@ impl FakeCloud {
                     .eq(prefix.iter().copied())
             })
             .count()
+    }
+
+    /// The arguments of the first command that starts with these.
+    pub fn first(&self, prefix: &[&str]) -> Option<Vec<String>> {
+        self.0
+            .borrow()
+            .commands
+            .iter()
+            .find(|command| {
+                command
+                    .iter()
+                    .map(String::as_str)
+                    .take(prefix.len())
+                    .eq(prefix.iter().copied())
+            })
+            .cloned()
     }
 }
 

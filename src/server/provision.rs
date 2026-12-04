@@ -328,3 +328,105 @@ pub(super) fn create(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::server::fake::FakeCloud;
+
+    fn settings() -> Value {
+        json!({
+            "networkId": "net",
+            "securityGroup": "sg",
+            // The fake has no overlay API to enroll with.
+            "fixedAddress": true,
+            "profiles": {"standard": {"imageTags": ["worker"]}},
+        })
+    }
+
+    fn request(name: &str) -> Request<'_> {
+        Request {
+            name,
+            overlay: Overlay::group(""),
+            flavor: "m1.large",
+            disk: 50,
+            profile: "standard",
+            metadata: [("owner".to_owned(), json!("alice"))].into_iter().collect(),
+            user_data: Map::new(),
+        }
+    }
+
+    #[test]
+    fn create_boots_a_server_from_the_newest_image() {
+        let cloud = FakeCloud::default();
+        let (id, metadata) = create(&settings(), &cloud, request("adhoc-1")).unwrap();
+        assert_eq!(id, "created-1");
+        assert_eq!(metadata["owner"], "alice");
+        assert_eq!(metadata["image_id"], "image-id");
+        assert_eq!(metadata["image_name"], "worker-image");
+        assert!(metadata.contains_key("login_user"));
+        let args = cloud.first(&["server", "create"]).unwrap();
+        for wanted in ["flavor-id", "net", "sg", "owner=alice", "image_id=image-id"] {
+            assert!(args.iter().any(|arg| arg == wanted), "{wanted} in {args:?}");
+        }
+        assert!(args.iter().any(|arg| arg.contains("volume_size=50")));
+        assert_eq!(args.last().unwrap(), "adhoc-1");
+        assert_eq!(cloud.count(&["server", "delete"]), 0);
+    }
+
+    #[test]
+    fn an_unreadable_create_response_deletes_the_server_by_name() {
+        let cloud = FakeCloud::default().answering_create_with("not json");
+        let error = create(&settings(), &cloud, request("adhoc-1")).unwrap_err();
+        assert_eq!(error, "Invalid created server response");
+        // The server exists on the cloud's side, but nothing tracks it.
+        assert_eq!(
+            cloud.first(&["server", "delete"]).unwrap(),
+            ["server", "delete", "--", "adhoc-1"]
+        );
+        assert!(cloud.names().is_empty());
+    }
+
+    #[test]
+    fn a_response_without_an_id_is_unreadable_too() {
+        let cloud = FakeCloud::default().answering_create_with(r#"{"name": "adhoc-1"}"#);
+        assert!(create(&settings(), &cloud, request("adhoc-1")).is_err());
+        assert!(cloud.names().is_empty());
+    }
+
+    #[test]
+    fn a_failing_cleanup_still_reports_the_original_error() {
+        let cloud = FakeCloud::default()
+            .answering_create_with("not json")
+            .failing(&["server", "delete"]);
+        let error = create(&settings(), &cloud, request("adhoc-1")).unwrap_err();
+        assert_eq!(error, "Invalid created server response");
+        assert_eq!(cloud.count(&["server", "delete"]), 1);
+    }
+
+    #[test]
+    fn a_failed_create_command_deletes_nothing() {
+        let cloud = FakeCloud::default().failing(&["server", "create"]);
+        assert!(create(&settings(), &cloud, request("adhoc-1")).is_err());
+        assert_eq!(cloud.count(&["server", "delete"]), 0);
+    }
+
+    #[test]
+    fn create_stops_before_creating_when_there_is_no_image() {
+        let cloud = FakeCloud::default();
+        let mut cfg = settings();
+        cfg["profiles"]["standard"]["imageNamePattern"] = json!("^nothing-matches$");
+        let error = create(&cfg, &cloud, request("adhoc-1")).unwrap_err();
+        assert_eq!(error, "no active image for worker profile standard");
+        assert_eq!(cloud.count(&["server", "create"]), 0);
+    }
+
+    #[test]
+    fn create_stops_before_creating_when_the_quota_cannot_be_read() {
+        let cloud = FakeCloud::default().failing(&["limits"]);
+        assert!(create(&settings(), &cloud, request("adhoc-1")).is_err());
+        assert_eq!(cloud.count(&["server", "create"]), 0);
+    }
+}
