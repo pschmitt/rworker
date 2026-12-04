@@ -238,6 +238,7 @@ pub(super) fn run(
 
     match (command, args) {
         ("up", [profile, ttl, public_key, owner, topic, meta @ ..]) => {
+            super::peer::verify_owner(Some(owner.as_str()))?;
             let pairs = meta
                 .chunks(2)
                 .map(|chunk| match chunk {
@@ -313,6 +314,7 @@ pub(super) fn run(
             Ok(with_provider_links(response, forge, config))
         }
         ("mesh-setup" | "mesh-status", [id, owner, argument]) => {
+            super::peer::verify_owner(Some(owner.as_str()))?;
             let dir = worker_lease_dir(root, id)?;
             let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
             lock(&guard)?;
@@ -361,6 +363,9 @@ pub(super) fn run(
             Ok(json!({"id": id}))
         }
         ("status", [id]) | ("down", [id, _]) => {
+            if command == "down" {
+                super::peer::verify_owner(Some(args[1].as_str()))?;
+            }
             let dir = worker_lease_dir(root, id)?;
             let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
             lock(&guard)?;

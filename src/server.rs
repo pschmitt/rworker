@@ -17,6 +17,7 @@ mod netbird;
 mod niks3;
 mod openstack;
 mod overlay;
+mod peer;
 mod pools;
 mod provision;
 mod reap_command;
@@ -146,7 +147,9 @@ pub fn run(ctx: &crate::ctx::Ctx, args: &[String]) -> R {
             None
         }
         "ls" if rest.is_empty() || rest == ["--fresh"] => None,
-        "topic" | "claim" | "extend" | "niks3-token" | "down" => match parse_edit(action, rest) {
+        "topic" | "claim" | "extend" | "niks3-token" | "down" => match parse_edit(action, rest)
+            .and_then(|edit| peer::verify_owner(edit.owner).map(|()| edit))
+        {
             Ok(edit) => Some(edit),
             Err(error) => {
                 eprintln!("error: {error}");

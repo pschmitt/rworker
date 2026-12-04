@@ -217,6 +217,9 @@ fn serve_connection(config: &str) -> io::Result<()> {
         ));
     }
     let args: Vec<String> = serde_json::from_slice(&request)?;
+    // The account on the other end, from the kernel: requests may only act
+    // as it (see `peer`). Not a socket: an administrator's own shell.
+    let peer = super::peer::of_connection(0)?;
     if !client_action(&args) {
         io::stdout()
             .lock()
@@ -267,7 +270,13 @@ fn serve_connection(config: &str) -> io::Result<()> {
     let binary_output = args
         .first()
         .is_some_and(|action| matches!(action.as_str(), "__builder-logs" | "__builder-preview"));
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut command = Command::new(std::env::current_exe()?);
+    // Never inherit a peer from our own environment.
+    command.env_remove(super::peer::ENV);
+    if let Some(peer) = &peer {
+        command.env(super::peer::ENV, peer);
+    }
+    let mut child = command
         .args(["server", config])
         .args(args)
         .stdin(Stdio::null())

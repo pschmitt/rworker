@@ -175,6 +175,8 @@ fn adhoc_lock(cfg: &Value) -> Result<Option<std::fs::File>, String> {
 }
 
 pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
+    // A socket client may only create workers in its own name.
+    super::peer::verify_owner(args.owner)?;
     let mut compute = OpenStack::from_settings(cfg)?;
     let netbird = NetBird::from_settings(cfg);
     let profile = args
