@@ -309,8 +309,15 @@ fn hosted_up(
     let mut runner_started = false;
     let mut disconnected = false;
 
+    // Ctrl-C or a SIGTERM while waiting cancels the lease below instead of
+    // leaving a queued runner until the lease expires.
+    crate::signals::trap();
     let ready = (|| {
         while crate::time::now() < expires {
+            if let Some(signal) = crate::signals::pending() {
+                let _ = progress.send(format!("Interrupted; cancelling {name}"));
+                return Err(Fail(128 + signal));
+            }
             let reply = ctx.muted(|| state::remote(ctx, &[&action("status"), &id]));
             let Ok(lease) =
                 reply.and_then(|raw| serde_json::from_str::<Value>(&raw).map_err(|_| Fail(1)))
@@ -319,7 +326,7 @@ fn hosted_up(
                     let _ = progress.send("rworker-progress RECONNECTING · controller".into());
                     disconnected = true;
                 }
-                std::thread::sleep(Duration::from_secs(3));
+                crate::signals::sleep(3.0);
                 continue;
             };
             let started = runner_started
@@ -386,7 +393,7 @@ fn hosted_up(
                     ));
                     return Err(Fail(1));
                 }
-                _ => std::thread::sleep(Duration::from_secs(3)),
+                _ => crate::signals::sleep(3.0),
             }
         }
         let stage = if runner_started {
