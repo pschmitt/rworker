@@ -81,7 +81,7 @@ pub fn control_ssh_cmd<S: AsRef<str>>(ctx: &Ctx, args: &[S]) -> Command {
         cmd.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=10m"]);
         cmd.arg("-o").arg(format!(
             "ControlPath={}/control-%C",
-            ctx.state_dir.display()
+            ctx.socket_dir().display().to_string().replace('%', "%%")
         ));
     } else {
         cmd.args(["-o", "ControlMaster=no", "-o", "ControlPath=none"]);

@@ -102,7 +102,7 @@ fn ssh_command_with_options(ctx: &Ctx, args: &[String], extra: &[&str]) -> R<Com
     {
         // Keep the restricted collector transport separate from interactive SSH.
         // Its initial jobs request opens a master before the parallel tail reads.
-        let directory = ctx.state_dir.join("log-ssh");
+        let directory = ctx.socket_dir().join("log-ssh");
         super::log_cache::private_dir(&directory).map_err(|error| {
             ctx.err(&format!("log collector SSH state: {error}"));
             Fail(1)
@@ -130,7 +130,10 @@ fn ssh_command_with_options(ctx: &Ctx, args: &[String], extra: &[&str]) -> R<Com
                 "-o".into(),
                 "ControlPersist=45s".into(),
                 "-o".into(),
-                format!("ControlPath={}", socket.display()),
+                format!(
+                    "ControlPath={}",
+                    socket.display().to_string().replace('%', "%%")
+                ),
                 "-i".into(),
                 identity,
             ],

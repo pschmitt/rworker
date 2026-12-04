@@ -108,6 +108,35 @@ impl Ctx {
         self.state_dir.join(".ls.json")
     }
 
+    /// Where ssh control sockets live. A socket path may hold 107 bytes, and
+    /// ssh adds 17 for the temporary name it binds first: `control-%C` is 49
+    /// bytes, so the directory must stay within 41. A longer state
+    /// directory gives way to a short private one under the runtime
+    /// directory (or `/tmp`).
+    pub fn socket_dir(&self) -> PathBuf {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        const MAX: usize = 41;
+        let short = |dir: &PathBuf| dir.as_os_str().len() <= MAX;
+        if short(&self.state_dir) {
+            return self.state_dir.clone();
+        }
+        let uid = unsafe { libc::geteuid() };
+        let mut candidates = Vec::new();
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(runtime).join("rworker"));
+        }
+        candidates.push(PathBuf::from(format!("/tmp/rworker-{uid}")));
+        for dir in candidates.into_iter().filter(short) {
+            let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+            if std::fs::symlink_metadata(&dir)
+                .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+            {
+                return dir;
+            }
+        }
+        self.state_dir.clone()
+    }
+
     pub fn known_hosts(&self) -> PathBuf {
         self.state_dir.join("known_hosts")
     }
