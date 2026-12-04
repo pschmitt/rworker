@@ -153,7 +153,9 @@ down to the proxy and trusted local accounts. Optionally set `web.signOutUrl` to
 of the identity provider. If you configure your own reverse proxy, enable
 WebSocket upgrades on `/v1/ui/follow/` and `/v1/ui/updates` for live logs and
 inventory notifications. The interactive SSH terminal also uses the
-`/v1/ui/follow/` WebSocket location.
+`/v1/ui/follow/` WebSocket location, and its page is served at `/terminal`
+(loaded in a frame): a proxy that only forwards known paths must forward `/`,
+`/terminal`, `/assets/` and `/v1/ui/`.
 Set `web.identityFile` and `web.publicKeyFile` to the controller’s SSH key pair.
 New OpenStack, GitHub Actions, and GitLab CI workers owned by the configured
 `web.operator` receive
