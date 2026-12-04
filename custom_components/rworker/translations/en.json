@@ -58,5 +58,181 @@
         }
       }
     }
+  },
+  "services": {
+    "create_worker": {
+      "name": "Create worker",
+      "description": "Create a worker and return the controller output.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        },
+        "profile": {
+          "name": "Worker profile",
+          "description": "Worker profile to create the worker from."
+        },
+        "ttl": {
+          "name": "Lifetime",
+          "description": "Lifetime, for example 2h or 90m."
+        },
+        "topic": {
+          "name": "Topic",
+          "description": "What the worker is used for."
+        }
+      }
+    },
+    "delete_worker": {
+      "name": "Delete worker",
+      "description": "Delete an ad hoc worker.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "extend_worker": {
+      "name": "Extend worker",
+      "description": "Extend the lifetime of a worker.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "ttl": {
+          "name": "Lifetime",
+          "description": "Lifetime, for example 2h or 90m."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "set_topic": {
+      "name": "Set topic",
+      "description": "Update the topic of a worker.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "topic": {
+          "name": "Topic",
+          "description": "What the worker is used for."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "claim_worker": {
+      "name": "Claim worker",
+      "description": "Claim an ad hoc worker for the controller account.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "topic": {
+          "name": "Topic",
+          "description": "What the worker is used for."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "start_job": {
+      "name": "Start job",
+      "description": "Start a named job on an existing worker.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "job": {
+          "name": "Job name",
+          "description": "Name of the job."
+        },
+        "command": {
+          "name": "Shell command",
+          "description": "Command to run."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "register_log": {
+      "name": "Register log",
+      "description": "Register an existing worker log file.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "job": {
+          "name": "Job name",
+          "description": "Name of the job."
+        },
+        "path": {
+          "name": "Absolute log path",
+          "description": "Path of the log file on the worker."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "renew_cache_token": {
+      "name": "Renew cache token",
+      "description": "Renew a worker's cache upload token.",
+      "fields": {
+        "worker": {
+          "name": "Worker name",
+          "description": "Name of the worker."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        }
+      }
+    },
+    "exec": {
+      "name": "Exec",
+      "description": "Run a command on a temporary worker and return its output.",
+      "fields": {
+        "command": {
+          "name": "Shell command",
+          "description": "Command to run."
+        },
+        "config_entry_id": {
+          "name": "Controller config entry ID",
+          "description": "Controller to use when more than one is configured."
+        },
+        "profile": {
+          "name": "Worker profile",
+          "description": "Worker profile to create the worker from."
+        },
+        "ttl": {
+          "name": "Lifetime",
+          "description": "Lifetime, for example 2h or 90m."
+        },
+        "topic": {
+          "name": "Topic",
+          "description": "What the worker is used for."
+        }
+      }
+    }
   }
 }

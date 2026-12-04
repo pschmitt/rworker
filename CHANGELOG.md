@@ -86,6 +86,8 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- The Home Assistant actions have translatable names and descriptions (`strings.json`) instead of inline text in `services.yaml`.
+
 - `homeassistant.update_entity` on an rworker entity no longer raises `NotImplementedError`; the inventory is pushed, so there is nothing to poll.
 
 - The Home Assistant integration refuses a plain `http://` controller URL (except for localhost), because every request carries the bearer token.
