@@ -24,6 +24,10 @@ const MESH_KEY_TTL: u64 = 600;
 const MESH_SETUP_TIMEOUT: u64 = 300;
 /// How long an expired lease directory is kept before `reap` removes it.
 const LEASE_RETENTION_SECONDS: u64 = 7 * 86400;
+/// How long a claim may hold a lease in the claiming state while it mints
+/// mesh keys without the lease lock. A claim that dies leaves the lease
+/// claimable again after this.
+const CLAIM_TIMEOUT: u64 = 90;
 
 #[derive(Serialize, Deserialize)]
 struct Lease {
@@ -63,6 +67,15 @@ struct Lease {
     mesh_setup_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mesh_setup: Option<MeshSetup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claiming: Option<Claiming>,
+}
+
+/// A claim in progress: it mints mesh keys without holding the lease lock.
+#[derive(Deserialize, Serialize)]
+struct Claiming {
+    attempt: String,
+    until: u64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -117,6 +130,8 @@ enum LeaseState {
     Dispatching,
     DispatchUnknown,
     Queued,
+    /// Transient: a claim is minting mesh keys (see `Lease::claiming`).
+    Claiming,
     Claimed,
     Ready,
     Cancelling,
@@ -283,6 +298,7 @@ pub(super) fn run(
                     disk: None,
                     mesh_setup_supported: false,
                     mesh_setup: None,
+                    claiming: None,
                 },
             )?;
             Ok(with_provider_links(response, forge, config))
@@ -355,6 +371,12 @@ pub(super) fn run(
                     let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
                     lock(&guard)?;
                     let mut lease = read_lease(&dir).map_err(|error| error.to_string())?;
+                    // A claim that died while minting mesh keys leaves the
+                    // lease claimable again.
+                    if lease.state == LeaseState::Claiming && claim_expired(&lease) {
+                        end_claiming(&mut lease, LeaseState::Queued);
+                        write_lease(&dir, &lease).map_err(|error| error.to_string())?;
+                    }
                     // A lease whose dispatch never returned a run cannot be
                     // reconciled with the provider: end it once it expires
                     // instead of listing it forever. A run that did start
@@ -535,15 +557,72 @@ pub(super) fn claim(
         ),
         Forge::GitLab => super::github_oidc::verify_gitlab(oidc_token, config)?,
     };
+    if !config["meshProfiles"][profile].is_null()
+        && !capabilities
+            .iter()
+            .any(|capability| capability == "mesh-v1")
+    {
+        return Err("Pipeline agent does not support mesh enrollment".into());
+    }
     let dir = lease_dir(root, id)?;
+    let request = ClaimRequest {
+        run_id,
+        job_id,
+        repository: &repository,
+        profile,
+        architecture,
+        capabilities,
+        disk,
+    };
+    claim_lease(&dir, &request, |lease| {
+        mesh_assignment(settings, config, forge, lease, None)
+    })
+}
+
+struct ClaimRequest<'a> {
+    run_id: u64,
+    job_id: Option<u64>,
+    repository: &'a str,
+    profile: &'a str,
+    architecture: &'a str,
+    capabilities: &'a [String],
+    disk: Option<Disk>,
+}
+
+fn claim_expired(lease: &Lease) -> bool {
+    lease
+        .claiming
+        .as_ref()
+        .is_none_or(|claiming| now() >= claiming.until)
+}
+
+/// Leave the claiming state, back to `state`.
+fn end_claiming(lease: &mut Lease, state: LeaseState) {
+    lease.claiming = None;
+    lease.state = state;
+}
+
+/// Claim a queued lease. The lease lock is held only to move the lease into
+/// the claiming state and to commit the result; `mint` (network calls to the
+/// overlay providers) runs without it, so heartbeats and status requests for
+/// the lease do not stall behind slow overlay APIs.
+fn claim_lease(
+    dir: &Path,
+    request: &ClaimRequest<'_>,
+    mint: impl FnOnce(&Lease) -> Result<Option<Value>, String>,
+) -> Result<Value, String> {
     let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
     lock(&guard)?;
-    let mut lease = read_lease(&dir).map_err(|error| error.to_string())?;
-    if lease.run_id != Some(run_id)
-        || lease.repository != repository
-        || lease.profile != profile
+    let mut lease = read_lease(dir).map_err(|error| error.to_string())?;
+    // A claim past its deadline died: the lease is claimable again.
+    if lease.state == LeaseState::Claiming && claim_expired(&lease) {
+        end_claiming(&mut lease, LeaseState::Queued);
+    }
+    if lease.run_id != Some(request.run_id)
+        || lease.repository != request.repository
+        || lease.profile != request.profile
         || !matches!(
-            (profile, architecture),
+            (request.profile, request.architecture),
             ("linux-arm64", "aarch64")
                 | (
                     "linux-x64" | "gl-linux-x64" | "gl-linux-x64-lease",
@@ -555,33 +634,56 @@ pub(super) fn claim(
     {
         return Err("Pipeline job cannot claim the lease".into());
     }
-    if !config["meshProfiles"][profile].is_null()
-        && !capabilities
-            .iter()
-            .any(|capability| capability == "mesh-v1")
-    {
-        return Err("Pipeline agent does not support mesh enrollment".into());
-    }
-    let token = random_hex::<32>()?;
-    let hash = ring::digest::digest(&ring::digest::SHA256, token.as_bytes());
-    lease.token_hash = Some(STANDARD.encode(hash.as_ref()));
-    lease.state = LeaseState::Claimed;
-    lease.job_id = job_id;
-    lease.kvm = capabilities.iter().any(|capability| capability == "kvm");
-    lease.disk = disk.filter(|disk| disk.total_bytes != 0);
-    lease.mesh_setup_supported = capabilities
-        .iter()
-        .any(|capability| capability == "mesh-setup-v1");
-    let mut assignment = json!({
-        "token": token, "expires_at": lease.expires_at, "public_key": lease.public_key,
+    let attempt = random_hex::<16>()?;
+    lease.state = LeaseState::Claiming;
+    lease.claiming = Some(Claiming {
+        attempt: attempt.clone(),
+        until: now() + CLAIM_TIMEOUT,
     });
+    write_lease(dir, &lease).map_err(|error| error.to_string())?;
+    drop(guard);
+
     // Mint the mesh keys before recording the claim: a lease saved as
     // claimed whose assignment never reached the runner could not be
     // claimed again and idled until it expired.
-    if let Some(mesh) = mesh_assignment(settings, config, forge, &lease, None)? {
+    let mesh = mint(&lease);
+
+    let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
+    lock(&guard)?;
+    let mut lease = read_lease(dir).map_err(|error| error.to_string())?;
+    if lease.state != LeaseState::Claiming
+        || lease
+            .claiming
+            .as_ref()
+            .is_none_or(|claiming| claiming.attempt != attempt)
+    {
+        // Cancelled, ended or reclaimed after our deadline: not ours to
+        // change. The minted keys are short-lived and go unused.
+        return Err("Lease changed during the claim".into());
+    }
+    let mesh = match mesh {
+        Ok(mesh) if now() < lease.expires_at => mesh,
+        outcome => {
+            end_claiming(&mut lease, LeaseState::Queued);
+            write_lease(dir, &lease).map_err(|error| error.to_string())?;
+            return Err(outcome.err().unwrap_or_else(|| "Lease has ended".into()));
+        }
+    };
+    let token = random_hex::<32>()?;
+    let hash = ring::digest::digest(&ring::digest::SHA256, token.as_bytes());
+    lease.token_hash = Some(STANDARD.encode(hash.as_ref()));
+    end_claiming(&mut lease, LeaseState::Claimed);
+    lease.job_id = request.job_id;
+    lease.kvm = request.capabilities.iter().any(|c| c == "kvm");
+    lease.disk = request.disk.filter(|disk| disk.total_bytes != 0);
+    lease.mesh_setup_supported = request.capabilities.iter().any(|c| c == "mesh-setup-v1");
+    let mut assignment = json!({
+        "token": token, "expires_at": lease.expires_at, "public_key": lease.public_key,
+    });
+    if let Some(mesh) = mesh {
         assignment["mesh"] = mesh;
     }
-    write_lease(&dir, &lease).map_err(|error| error.to_string())?;
+    write_lease(dir, &lease).map_err(|error| error.to_string())?;
     Ok(assignment)
 }
 
@@ -697,7 +799,7 @@ fn provider_inventory(settings: &Value, forge: Forge) -> Result<Vec<Value>, Stri
         .filter(|lease| {
             Some(lease.repository.as_str()) == repository.as_deref()
                 && lease.expires_at > now()
-                && matches!(lease.state, LeaseState::Queued | LeaseState::Claimed | LeaseState::Ready | LeaseState::Cancelling)
+                && matches!(lease.state, LeaseState::Queued | LeaseState::Claiming | LeaseState::Claimed | LeaseState::Ready | LeaseState::Cancelling)
         })
         .map(|lease| {
             let name = format!("{}{}", forge.prefix(), lease.worker_suffix.as_deref().unwrap_or(&lease.id));
@@ -887,6 +989,11 @@ fn state_directory(config: &Value) -> Option<&Path> {
 }
 
 fn public_lease(mut lease: Lease) -> Value {
+    // Claiming is internal: clients see a queued lease until it is claimed.
+    if lease.state == LeaseState::Claiming {
+        lease.state = LeaseState::Queued;
+    }
+    lease.claiming = None;
     lease.token_hash = None;
     lease.mesh_setup = None;
     let creator = std::mem::take(&mut lease.creator);
@@ -1112,6 +1219,8 @@ fn write_lease(dir: &Path, lease: &Lease) -> io::Result<()> {
 
 #[cfg(test)]
 mod mesh_setup_tests {
+    use std::cell::RefCell;
+
     use super::*;
 
     #[test]
@@ -1125,6 +1234,140 @@ mod mesh_setup_tests {
         assert!(!mesh_allowed(&config, "linux-arm64", "tailscale"));
         assert!(!mesh_allowed(&config, "linux-x64", "other"));
         assert!(config["meshProfiles"]["linux-x64"]["tailscale"].is_null());
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rworker-claim-{name}-{}-{}",
+            std::process::id(),
+            random_hex::<4>().unwrap()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("lock"), "").unwrap();
+        let lease = Lease {
+            id: "0".repeat(32),
+            worker_suffix: None,
+            repository: "example/project".into(),
+            profile: "linux-x64".into(),
+            expires_at: now() + 600,
+            run_id: Some(42),
+            job_id: None,
+            state: LeaseState::Queued,
+            token_hash: None,
+            public_key: "key".into(),
+            endpoint: None,
+            kvm: false,
+            created_at: now(),
+            owner: String::new(),
+            topic: String::new(),
+            creator: Map::new(),
+            archive_logs: false,
+            workflow: None,
+            disk: None,
+            mesh_setup_supported: false,
+            mesh_setup: None,
+            claiming: None,
+        };
+        write_lease(&dir, &lease).unwrap();
+        dir
+    }
+
+    fn request(capabilities: &[String]) -> ClaimRequest<'_> {
+        ClaimRequest {
+            run_id: 42,
+            job_id: None,
+            repository: "example/project",
+            profile: "linux-x64",
+            architecture: "x86_64",
+            capabilities,
+            disk: None,
+        }
+    }
+
+    #[test]
+    fn claim_commits_after_minting_without_the_lock() {
+        let dir = test_dir("commit");
+        let result = claim_lease(&dir, &request(&[]), |lease| {
+            // The lock is free and the lease is in the claiming state.
+            let guard = File::open(dir.join("lock")).unwrap();
+            // SAFETY: non-blocking flock on a live descriptor.
+            let free =
+                unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+            assert!(free, "lease lock held while minting");
+            assert!(lease.state == LeaseState::Claiming);
+            Ok(Some(json!({"hostname": "x"})))
+        })
+        .unwrap();
+        assert_eq!(result["mesh"]["hostname"], "x");
+        let lease = read_lease(&dir).unwrap();
+        assert!(lease.state == LeaseState::Claimed && lease.claiming.is_none());
+        assert!(lease.token_hash.is_some());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_claim_does_not_mint_twice() {
+        let dir = test_dir("double");
+        let second = RefCell::new(None);
+        claim_lease(&dir, &request(&[]), |_| {
+            *second.borrow_mut() = Some(claim_lease(&dir, &request(&[]), |_| {
+                panic!("second claim minted keys")
+            }));
+            Ok(None)
+        })
+        .unwrap();
+        assert!(second.into_inner().unwrap().is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_mint_rolls_back_to_queued() {
+        let dir = test_dir("rollback");
+        assert!(claim_lease(&dir, &request(&[]), |_| Err("overlay down".into())).is_err());
+        let lease = read_lease(&dir).unwrap();
+        assert!(lease.state == LeaseState::Queued && lease.claiming.is_none());
+        assert!(claim_lease(&dir, &request(&[]), |_| Ok(None)).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claim_yields_to_a_cancellation_during_minting() {
+        let dir = test_dir("cancel");
+        let result = claim_lease(&dir, &request(&[]), |_| {
+            let mut lease = read_lease(&dir).unwrap();
+            lease.state = LeaseState::Cancelling;
+            write_lease(&dir, &lease).unwrap();
+            Ok(None)
+        });
+        assert!(result.is_err());
+        let lease = read_lease(&dir).unwrap();
+        assert!(lease.state == LeaseState::Cancelling && lease.token_hash.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stale_claiming_state_is_recoverable() {
+        let dir = test_dir("stale");
+        let mut lease = read_lease(&dir).unwrap();
+        lease.state = LeaseState::Claiming;
+        lease.claiming = Some(Claiming {
+            attempt: "old".into(),
+            until: now() - 1,
+        });
+        write_lease(&dir, &lease).unwrap();
+        assert!(claim_lease(&dir, &request(&[]), |_| Ok(None)).is_ok());
+        assert!(read_lease(&dir).unwrap().state == LeaseState::Claimed);
+
+        // A live claiming state refuses a second claim.
+        let mut lease = read_lease(&dir).unwrap();
+        lease.state = LeaseState::Claiming;
+        lease.claiming = Some(Claiming {
+            attempt: "live".into(),
+            until: now() + 60,
+        });
+        write_lease(&dir, &lease).unwrap();
+        assert!(claim_lease(&dir, &request(&[]), |_| Ok(None)).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 

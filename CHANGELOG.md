@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- A runner claim no longer blocks heartbeats and status requests for its CI lease while the controller creates the mesh keys; a claim that dies midway frees the lease again after 90 seconds.
+
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
 
 - Temporary `known_hosts.<id>` files left in the state directory by a killed controller are removed after an hour.
