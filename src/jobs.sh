@@ -17,6 +17,9 @@ save_topic() {
   [[ -z "$topic" ]] || printf '%s\n' "${topic:0:255}" > "$1/topic"
 }
 valid() { [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; }
+# A flag given as the last argument has no $2: say so (set -u would abort
+# with "unbound variable").
+need_value() { [[ $2 -ge 2 ]] || { printf '%s needs a value\n' "$1" >&2; exit 2; }; }
 case "$action" in
   start)
     label=""
@@ -25,9 +28,9 @@ case "$action" in
     while [[ $# -gt 0 ]]
     do
       case "$1" in
-        --name) label=$2; shift 2 ;;
-        --workdir) workdir=$2; shift 2 ;;
-        --topic) topic=$2; shift 2 ;;
+        --name) need_value "$1" $#; label=$2; shift 2 ;;
+        --workdir) need_value "$1" $#; workdir=$2; shift 2 ;;
+        --topic) need_value "$1" $#; topic=$2; shift 2 ;;
         --) shift; break ;;
         *) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
       esac
@@ -115,7 +118,7 @@ RUN_JOB
     while [[ $# -gt 0 ]]
     do
       case "$1" in
-        --timeout) timeout=$2; shift 2 ;;
+        --timeout) need_value "$1" $#; timeout=$2; shift 2 ;;
         *) [[ -z "$job" ]] || { printf 'usage: wait [JOB] [--timeout SECONDS]\n' >&2; exit 2; }; job=$1; shift ;;
       esac
     done
@@ -210,10 +213,10 @@ RUN_JOB
     while [[ $# -gt 0 ]]
     do
       case "$1" in
-        --lines) lines=$2; shift 2 ;;
+        --lines) need_value "$1" $#; lines=$2; shift 2 ;;
         --follow|-f) follow=1; shift ;;
         --quiet|-q) quiet=1; shift ;;
-        --worker-prefix) worker_prefix=$2; shift 2 ;;
+        --worker-prefix) need_value "$1" $#; worker_prefix=$2; shift 2 ;;
         *) [[ -z "$job" ]] || exit 2; job=$1; shift ;;
       esac
     done
@@ -229,26 +232,23 @@ RUN_JOB
     then
       colors=(31 32 33 34 35 36)
       pids=()
-      if [[ -n "$job" ]]
-      then
-        dir="${dirs[0]}"
-        [[ -d "$dir" ]] || { printf 'unknown job\n' >&2; exit 1; }
-        logfile="$dir/log"
-        [[ ! -f "$dir/log-path" ]] || logfile=$(cat "$dir/log-path")
-        name=${dir##*/}
-        color=${colors[0]}
-        tail -n "$lines" -f -- "$logfile" | while IFS= read -r line || [[ -n "$line" ]]
+      loop_pid=""
+      # Prefix the lines of LOGFILE with the job name. The tail is started on
+      # its own (process substitution) so its pid is known: with a pipeline
+      # `$!` is the reading loop, and killing that left tail -f running on
+      # the worker. Sets loop_pid; both pids go to pids for cleanup.
+      follow_log() {
+        local color=$1 name=$2 logfile=$3 fd line
+        exec {fd}< <(exec tail -n "$lines" -f -- "$logfile")
+        pids+=("$!")
+        while IFS= read -r line <&"$fd" || [[ -n "$line" ]]
         do
           printf '\033[1;%sm%s/%s\033[0m %s\n' "$color" "$worker_prefix" "$name" "$line"
         done &
-        pids+=("$!")
-        wait "${pids[@]}"
-        exit $?
-      fi
-
-      declare -A followed=()
-      index=0
-      reported_waiting=""
+        loop_pid=$!
+        pids+=("$loop_pid")
+        exec {fd}<&-
+      }
       cleanup_tailers() {
         local pid
         for pid in "${pids[@]}"
@@ -259,6 +259,20 @@ RUN_JOB
       trap cleanup_tailers EXIT
       trap 'exit 130' INT
       trap 'exit 143' TERM
+      if [[ -n "$job" ]]
+      then
+        dir="${dirs[0]}"
+        [[ -d "$dir" ]] || { printf 'unknown job\n' >&2; exit 1; }
+        logfile="$dir/log"
+        [[ ! -f "$dir/log-path" ]] || logfile=$(cat "$dir/log-path")
+        follow_log "${colors[0]}" "${dir##*/}" "$logfile"
+        wait "$loop_pid" || true
+        exit 0
+      fi
+
+      declare -A followed=()
+      index=0
+      reported_waiting=""
       while :
       do
         found_job=""
@@ -276,11 +290,7 @@ RUN_JOB
           followed["$name"]=1
           found_job=1
           color=${colors[$((index % ${#colors[@]}))]}
-          tail -n "$lines" -f -- "$logfile" | while IFS= read -r line || [[ -n "$line" ]]
-          do
-            printf '\033[1;%sm%s/%s\033[0m %s\n' "$color" "$worker_prefix" "$name" "$line"
-          done &
-          pids+=("$!")
+          follow_log "$color" "$name" "$logfile"
           ((index += 1))
         done
         if [[ -z "$found_job" && ${#followed[@]} -eq 0 && -z "$reported_waiting" && -z "$quiet" ]]
@@ -296,8 +306,16 @@ RUN_JOB
       [[ -d "$dir" ]] || { [[ -z "$job" ]] && continue; printf 'unknown job\n' >&2; exit 1; }
       logfile="$dir/log"
       [[ ! -f "$dir/log-path" ]] || logfile=$(cat "$dir/log-path")
+      if [[ ! -f "$logfile" ]]
+      then
+        # One job without a log (a registered file that is gone) must not
+        # stop the listing of the others.
+        [[ -z "$job" ]] && continue
+        printf 'no log for job %s\n' "$job" >&2
+        exit 1
+      fi
       printf '==> %s/%s <==\n' "$worker_prefix" "${dir##*/}"
-      tail -n "$lines" -- "$logfile"
+      tail -n "$lines" -- "$logfile" || true
     done
     ;;
 esac
