@@ -8,8 +8,8 @@ const narrow = matchMedia("(max-width: 1180px)");
 const leaseWarningSeconds = 15 * 60;
 
 // Preferences: layout (split view or cards), theme and density, kept per browser.
-const prefChoices = { layout: ["split", "cards", "console"], theme: ["system", "dark", "light"], density: ["comfortable", "compact"], rail: ["expanded", "collapsed"] };
-const prefs = { layout: "split", theme: "system", density: "comfortable", rail: "expanded" };
+const prefChoices = { layout: ["split", "cards", "console"], theme: ["system", "dark", "light"], density: ["comfortable", "compact"], rail: ["expanded", "collapsed"], shortcuts: ["on", "off"] };
+const prefs = { layout: "split", theme: "system", density: "comfortable", rail: "expanded", shortcuts: "on" };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("rworker.prefs") || "{}")); } catch { /* Storage disabled. */ }
 for (const [key, choices] of Object.entries(prefChoices)) if (!choices.includes(prefs[key])) prefs[key] = choices[0];
 
@@ -3382,6 +3382,9 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  // Single-key shortcuts can be switched off in Settings (WCAG 2.1.4);
+  // Escape and the Ctrl+K palette stay.
+  if (prefs.shortcuts === "off" && event.key !== "Escape") return;
   const row = state.selected;
   const live = row && !row.retired;
   const keys = {
