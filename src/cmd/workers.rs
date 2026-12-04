@@ -9,6 +9,25 @@ use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+/// `__ls-refresh`: refreshes the ls cache unless another refresh is already
+/// running, so several quick TABs do not pile up SSH connections.
+pub fn ls_refresh(ctx: &Ctx) -> R {
+    use std::os::fd::AsRawFd;
+    let _ = std::fs::create_dir_all(&ctx.state_dir);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(ctx.state_dir.join("ls-refresh.lock"));
+    if let Ok(lock) = &lock
+        && unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+    {
+        // Another refresh holds the lock (until it exits).
+        return Ok(());
+    }
+    crate::state::remote_ls(ctx).map(|_| ())
+}
+
 fn refresh_in_background(ctx: &Ctx) {
     let Ok(exe) = std::env::current_exe() else {
         return;

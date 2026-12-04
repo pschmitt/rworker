@@ -518,7 +518,7 @@ fn run(ctx: &Ctx, argv: &[String]) -> R {
         }
         // Internal: the background refresh of the completions' cache.
         "__inventory-websocket" => return inventory_feed::serve(ctx),
-        "__ls-refresh" => return state::remote_ls(ctx).map(|_| ()),
+        "__ls-refresh" => return cmd::workers::ls_refresh(ctx),
         // Internal: one follower of `logs -f`.
         "__worker-history" => return cmd::history::client(ctx),
         "__cached-worker-history" => return cmd::history::show(ctx),
