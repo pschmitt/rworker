@@ -627,7 +627,8 @@ fn up_attempt(
                 let v = args.get(i + 1).cloned();
                 // `shift` past the end stopped the bash client (set -e).
                 let Some(v) = v else {
-                    return Err(Fail(1));
+                    ctx.err(&format!("{flag} needs a value"));
+                    return Err(Fail(2));
                 };
                 if flag == "--topic" {
                     topic = v;

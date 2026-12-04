@@ -83,7 +83,8 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
             "--topic" | "--agent-id" => {
                 // `shift` past the end stopped the bash client (set -e).
                 let Some(v) = args.get(i + 1) else {
-                    return Err(Fail(1));
+                    ctx.err(&format!("{a} needs a value"));
+                    return Err(Fail(2));
                 };
                 if a == "--topic" {
                     topic.clone_from(v);

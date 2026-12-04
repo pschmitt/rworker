@@ -27,6 +27,7 @@ pub fn is_local() -> bool {
 pub(super) fn jobs_command(ctx: &Ctx, args: &[String]) -> R<Command> {
     // `shift 2 || return 2`
     if args.len() < 2 {
+        ctx.err("worker name required");
         return Err(Fail(2));
     }
     let (action, worker) = (&args[0], &args[1]);

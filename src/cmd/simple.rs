@@ -12,7 +12,24 @@ fn parsed(text: &str) -> Value {
 }
 
 pub fn cmd_down(ctx: &Ctx, args: &[String]) -> R {
-    let Some(name) = args.first().filter(|a| !a.is_empty()) else {
+    let mut name: Option<&String> = None;
+    let mut force = false;
+    for a in args.iter().take_while(|a| !a.is_empty()) {
+        match a.as_str() {
+            "--force" => force = true,
+            s if s.starts_with('-') => {
+                ctx.err(&format!("Unknown option: {s}"));
+                crate::help::show(ctx, "down");
+                return Err(Fail(2));
+            }
+            _ if name.is_none() => name = Some(a),
+            _ => {
+                crate::help::show(ctx, "down");
+                return Err(Fail(2));
+            }
+        }
+    }
+    let Some(name) = name else {
         crate::help::show(ctx, "down");
         return Err(Fail(2));
     };
@@ -22,7 +39,7 @@ pub fn cmd_down(ctx: &Ctx, args: &[String]) -> R {
         "--owner".into(),
         ctx.owner(),
     ];
-    if args.get(1).map(String::as_str) == Some("--force") {
+    if force {
         remote.push("--force".into());
     }
     if let Some((forge, id)) = state::hosted_id(name) {
@@ -111,7 +128,8 @@ pub fn cmd_claim(ctx: &Ctx, args: &[String]) -> R {
             flag @ ("--topic" | "--agent-id") => {
                 // `shift` past the end stopped the bash client (set -e).
                 let Some(v) = args.get(i + 1) else {
-                    return Err(Fail(1));
+                    ctx.err(&format!("{flag} needs a value"));
+                    return Err(Fail(2));
                 };
                 if flag == "--topic" {
                     topic = v.clone();
