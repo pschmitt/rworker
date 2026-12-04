@@ -59,6 +59,8 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- In the TUI, `N` (push the Nix cache credentials) and `K` (reissue the niks3 token) ask for confirmation before acting on a worker.
+
 - The TUI log preview keeps lines in order when stderr lines were already queued.
 
 - `up --ssh` (and `ssh --create`) exits 1 with a message when the new worker never accepts SSH, instead of starting the session anyway.

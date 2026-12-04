@@ -1377,20 +1377,27 @@ impl App {
                     );
                 }
             }
-            KeyCode::Char('K') => {
+            KeyCode::Char(key @ ('K' | 'N')) => {
                 if let Some(w) = need(self) {
-                    self.act(
-                        vec!["setup".into(), "niks3-token".into(), w.clone()],
-                        format!("niks3 token for {w}"),
-                    );
-                }
-            }
-            KeyCode::Char('N') => {
-                if let Some(w) = need(self) {
-                    self.act(
-                        vec!["setup".into(), "nix-cache".into(), w.clone()],
-                        format!("nix-cache {w}"),
-                    );
+                    let (args, label, what) = if key == 'K' {
+                        (
+                            vec!["setup".into(), "niks3-token".into(), w.clone()],
+                            format!("niks3 token for {w}"),
+                            "Issue a new cache push token to",
+                        )
+                    } else {
+                        (
+                            vec!["setup".into(), "nix-cache".into(), w.clone()],
+                            format!("nix-cache {w}"),
+                            "Push the Nix cache credentials to",
+                        )
+                    };
+                    // These put credentials on the worker: ask first.
+                    self.confirm = Some(Confirm {
+                        text: format!("{what} {w}?"),
+                        label,
+                        args,
+                    });
                 }
             }
             KeyCode::Char('d') | KeyCode::Delete => {
