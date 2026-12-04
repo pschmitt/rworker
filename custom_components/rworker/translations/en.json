@@ -13,6 +13,13 @@
         "data": {
           "token": "Controller access token"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure rworker",
+        "data": {
+          "url": "Controller URL",
+          "token": "Controller access token"
+        }
       }
     },
     "error": {
@@ -22,7 +29,8 @@
     },
     "abort": {
       "already_configured": "This controller is already configured",
-      "reauth_successful": "Access token updated"
+      "reauth_successful": "Access token updated",
+      "reconfigure_successful": "Controller settings updated"
     }
   },
   "entity": {
