@@ -138,7 +138,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 - [x] **The lease image is not rebuilt when the rworker source changes.**
   The paths filter in `.github/workflows/lease-image.yaml:4-17` omits `src/**`,
   `Cargo.*` and `nix/package.nix`. Copy the list from `client-image.yaml`.
-- [ ] **Private identifiers in publishable files.** These are the default
+- [x] **Private identifiers in publishable files.** These are the default
   control host in `src/ctx.rs:82` and `src/text/usage.txt`, device and host
   names in test fixtures (`src/cmd/jobs.rs:1535`, `src/cmd/nix_cache.rs:702-732`),
   a personal username in `help-ssh.txt`/`help-cp.txt`, a private CI badge host
@@ -148,44 +148,48 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   Partly done: test fixtures and docs use placeholders. The default
   `RWORKER_HOST` stays until the Home Manager configuration sets
   `programs.rworker.controlHost`, since clients rely on the default.
+  Done: the client has no default control host; `programs.rworker.controlHost`
+  (Home Manager) and `services.rworker.controlHost` (NixOS, default the host
+  name) set it.
 
 ## P2
 
 ### Server
 
-- [ ] Lease directories and `names/` symlinks are never pruned. Every reap,
+- [x] Lease directories and `names/` symlinks are never pruned. Every reap,
   every inventory refresh (each 5 s) and every `profiles` call opens every
   `lease.json` (`github_leases.rs:697-711`, `server.rs`
   `add_disk_observations`).
-- [ ] No timeouts on `openstack` and `psql` subprocesses
+- [x] No timeouts on `openstack` and `psql` subprocesses
   (`openstack.rs:133-135`, `autoscale.rs:41-56`). Add psql connect and
   statement timeouts.
-- [ ] One bad record or provider error blanks the whole inventory
+- [x] One bad record or provider error blanks the whole inventory
   (`inventory.rs:83`, `:101`, `:191`). Skip and log the bad row.
-- [ ] Each route lookup creates a new Tailscale client: an OAuth token plus
+- [x] Each route lookup creates a new Tailscale client: an OAuth token plus
   the full device list, and the full NetBird peer list
   (`worker_ssh.rs:330-357`, every 5 s from `up.rs:478`). Cache per pass.
-- [ ] `publish()` rewrites state, known_hosts and machines for every worker
+- [x] `publish()` rewrites state, known_hosts and machines for every worker
   on every poll (`autoscale.rs:596`). Write only on change.
-- [ ] The lease `topic` fallback skips `metadata::clean`, so ANSI and
+- [x] The lease `topic` fallback skips `metadata::clean`, so ANSI and
   control characters reach the TUI and web (`github_leases.rs:223-226`).
-- [ ] Workers with a missing `expires_at` skip the maximum-lifetime check
+- [x] Workers with a missing `expires_at` skip the maximum-lifetime check
   (`reaper.rs:45`).
-- [ ] Wrap the large `serde_json::to_writer` calls in `BufWriter`
+- [x] Wrap the large `serde_json::to_writer` calls in `BufWriter`
   (`inventory_cache.rs:147`, `event_history.rs:112`).
 - [ ] Ownership is self-asserted (`selection.rs:39-48`). If the socket is
   ever shared, derive the owner from `SO_PEERCRED`.
+  By design for now: the socket is not shared.
 
 ### Web console
 
-- [ ] The global `REQUESTS` semaphore (8, `try_acquire`) is shared by reads
+- [x] The global `REQUESTS` semaphore (8, `try_acquire`) is shared by reads
   and long mutations, so two tabs or a create in flight give "Console is
   busy" (`web.rs:20`, `:389`). Queue briefly, or split the read and mutation
   limits.
-- [ ] Ctrl+K inside the SSH terminal opens the palette and also reaches the
+- [x] Ctrl+K inside the SSH terminal opens the palette and also reaches the
   shell (`app.js:3254-3259`). Skip it inside `.xterm` or while the terminal
   dialog is open.
-- [ ] The Jobs view never refreshes workers, so deleted workers still offer
+- [x] The Jobs view never refreshes workers, so deleted workers still offer
   SSH, extend and delete (`app.js:1563-1568`, `:3336`).
 - [ ] WebSocket reconnect problems (`app.js:2371`, `:3340`, `log_stream.rs`):
   - it is a fixed 5 s retry loop that never shows the cause (auth, busy,
@@ -198,20 +202,20 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   reconnect, gives a vague error for 503/403, and fails silently when xterm
   did not load (`app.js:2007-2090`). Add a `cancel` handler on the dialog and
   guard `openTerminal` against re-entry.
-- [ ] `request()` has no timeout, so a hung fetch leaves `loading = true`
+- [x] `request()` has no timeout, so a hung fetch leaves `loading = true`
   forever and refresh stops while the status still says "Live"
   (`app.js:143-166`). Add an AbortController.
-- [ ] Every validation error is "Invalid request." (`web.rs:23`, `:333`).
+- [x] Every validation error is "Invalid request." (`web.rs:23`, `:333`).
   Return per-field messages and mirror the name regex client-side.
 - [ ] Log rendering becomes O(buffer) per chunk once the 256 KB window is
   full. The filter re-renders on every keystroke with no debounce
   (`app.js:2207-2248`, `:2298`, `:2366`).
-- [ ] "Download log" and "Copy log" only give the tail, without saying so
+- [x] "Download log" and "Copy log" only give the tail, without saying so
   (`app.js:1533`, `:2318`). Label them, or add a full-log download route.
-- [ ] A failed profile fetch in the create form falls back silently to a
+- [x] A failed profile fetch in the create form falls back silently to a
   free-text field. The global `currentAction` races across awaits
   (`app.js:2805-2822`).
-- [ ] Nested interactive controls in event rows: a `role=button` div
+- [x] Nested interactive controls in event rows: a `role=button` div
   contains a `<button>` (`app.js:1113-1124`).
 - [ ] Workers are polled every 5 s despite the push channel, and the response
   has no ETag (`app.js:3447`, `web.rs:253` `no-store`). Reuse the
@@ -219,84 +223,87 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 - [ ] Assets are served `no-cache` with no ETag and no compression, about
   740 KB per load including 489 KB of xterm.js (`web.rs:235-251`). Add asset
   hashes or ETags, a `CompressionLayer`, and lazy-load xterm.
-- [ ] Search runs `JSON.stringify(row)` per row per keystroke with no
+- [x] Search runs `JSON.stringify(row)` per row per keystroke with no
   debounce (`app.js:533`, `:3432`).
-- [ ] `authorized()` reads the token file synchronously on every request, on
+- [x] `authorized()` reads the token file synchronously on every request, on
   a current-thread runtime (`web.rs:297`, `inventory_api.rs:17`). Cache it by
   mtime.
-- [ ] The "Authelia" session message names a deployment detail
+- [x] The "Authelia" session message names a deployment detail
   (`app.js:156`). Make it generic.
 
 ### Client and TUI
 
-- [ ] Worker-name abbreviation resolves the wrong position for
+- [x] Worker-name abbreviation resolves the wrong position for
   `setup nix <sub> NAME` and `logs topic:… NAME` (`src/main.rs:228-246`).
   Add tests for `resolve_args`.
-- [ ] `prune NAME` always passes `--force`, so it deletes other owners'
+- [x] `prune NAME` always passes `--force`, so it deletes other owners'
   workers that `down` would refuse (`src/cmd/inspect.rs:255-292`).
-- [ ] Log redaction misses `AWS_SECRET_ACCESS_KEY`, `SECRET=`, `private_key`,
+- [x] Log redaction misses `AWS_SECRET_ACCESS_KEY`, `SECRET=`, `private_key`,
   `credentials` and `PASS=` (`src/cmd/log_cache.rs:549-555`). Add patterns
   and tests.
-- [ ] `jobs.sh` problems:
+- [x] `jobs.sh` problems:
   - `$!` is the `while read` subshell, so `tail -f` leaks on the worker after
     `logs -f`;
   - a missing log file aborts `logs` for all jobs under `set -e`;
   - `--lines` or `--name` given as the last argument hits "unbound variable".
-- [ ] `write_state` is not atomic and runs from read paths (`worker_ip`), so
+- [x] `write_state` is not atomic and runs from read paths (`worker_ip`), so
   concurrent readers can see torn JSON (`src/state.rs:185-194`, `:373`,
   `:401`). Use temp file + rename.
-- [ ] `known_hosts` per-name lines are never removed (`state.rs:445-542`).
-- [ ] The job-cache operator check is skipped on the control-socket path
+- [x] `known_hosts` per-name lines are never removed (`state.rs:445-542`).
+- [x] The job-cache operator check is skipped on the control-socket path
   (`src/cmd/jobs.rs:781-787` vs `:761-768`).
-- [ ] `logs -f` respawns re-print the last N lines each time
+- [x] `logs -f` respawns re-print the last N lines each time
   (`jobs.rs:1176-1190`). Use `--lines 0` on respawn.
-- [ ] In the TUI, `N` (push the Nix cache credentials) and `K` (reissue the
+- [x] In the TUI, `N` (push the Nix cache credentials) and `K` (reissue the
   niks3 token) act on any worker without confirmation
   (`src/tui/app.rs:1378-1391`).
-- [ ] The TUI log preview reverses lines that were already queued
+- [x] The TUI log preview reverses lines that were already queued
   (`app.rs:893-905`).
-- [ ] `down --force NAME` treats `--force` as the name (`simple.rs:25`).
-- [ ] `connect()` ignores the `wait_for_ssh` result (`up.rs:991`).
-- [ ] Flags given without a value exit 1 with no message (`exec.rs:85`,
+- [x] `down --force NAME` treats `--force` as the name (`simple.rs:25`).
+- [x] `connect()` ignores the `wait_for_ssh` result (`up.rs:991`).
+- [x] Flags given without a value exit 1 with no message (`exec.rs:85`,
   `simple.rs:113`, `jobs.rs:31`).
-- [ ] `RWORKER_PROBE_TIMEOUT=inf` panics in `Duration::from_secs_f64`
+- [x] `RWORKER_PROBE_TIMEOUT=inf` panics in `Duration::from_secs_f64`
   (`state.rs:320`).
 - [ ] Consider making the push of local Nix `access-tokens` opt-in for
   `exec`.
+  Needs a decision: it changes the default behaviour.
 
 ### Packaging, CI and integrations
 
-- [ ] Secret path options aren't checked against the Nix store:
+- [x] Secret path options aren't checked against the Nix store:
   `settingsFile`, `web.tokenFile`, `web.identityFile`,
   `logCache.identityFile`, `api.https.certificateKeyFile` and
   `builderClient.identityFile`. Add one `notInStore` helper.
-- [ ] The module never asserts that `cfg.user` and `cfg.group` exist. Also
+  Settings files are exempt: deployments generate them into the store and
+  they only name the credential files.
+- [x] The module never asserts that `cfg.user` and `cfg.group` exist. Also
   assert that `githubActions.serverName != gitlabCi.serverName`.
-- [ ] Units with `Restart=on-failure` use the default 100 ms `RestartSec`, so
+- [x] Units with `Restart=on-failure` use the default 100 ms `RestartSec`, so
   one bad config leaves them permanently failed. Set `RestartSec = "5s"`.
-- [ ] Pin third-party actions by digest (`docker/*` in a job with
+- [x] Pin third-party actions by digest (`docker/*` in a job with
   `packages: write`, `dtolnay/rust-toolchain`, `Swatinem/rust-cache`). Add
   `helpers:pinGitHubActionDigests` to Renovate.
-- [ ] Renovate `lockFileMaintenance` and `nix-flake-lock.yaml` both update
+- [x] Renovate `lockFileMaintenance` and `nix-flake-lock.yaml` both update
   `flake.lock` on Mondays. Keep one.
-- [ ] Shellcheck every `*.sh` (`exec-job.sh`, `ssh-job.sh`,
+- [x] Shellcheck every `*.sh` (`exec-job.sh`, `ssh-job.sh`,
   `job-log-export.sh`, `scripts/`, `tests/`). Run ruff on `scripts/`, `mcp/`
   and `tests/`.
-- [ ] CI never builds `--no-default-features` (without `web`).
-- [ ] `ls --no-icons` is missing from `spec.txt`, `help-ls.txt` and the
+- [x] CI never builds `--no-default-features` (without `web`).
+- [x] `ls --no-icons` is missing from `spec.txt`, `help-ls.txt` and the
   completions. `values interval` appears twice in `spec.txt` (lines 73 and
   203). Extend the consistency test to scan the dispatch for `"--` literals.
-- [ ] Home Assistant integration:
+- [x] Home Assistant integration:
   - it never warns on the first connect failure;
   - the reconnect delay resets after every snapshot, so a flapping server
     gets a reconnect every second;
   - `hacs.json` lacks a minimum `homeassistant` version;
   - check for a missing `CONFIG_SCHEMA` with hassfest;
   - it accepts plain `http://` URLs while sending the bearer token.
-- [ ] The MCP `exec` tool parses `rworker jobs` text output. Use start plus
+- [x] The MCP `exec` tool parses `rworker jobs` text output. Use start plus
   wait instead. The MCP tests fake the whole SDK, so the real import path is
   never checked.
-- [ ] `scripts/github-job-agent.py`:
+- [x] `scripts/github-job-agent.py`:
   - it passes the full environment, which still holds the gateway key and
     the OIDC token, to `nix-daemon`;
   - it doesn't validate `public_key` from the assignment as a single
@@ -306,25 +313,27 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 
 ### Docs
 
-- [ ] `docs/development.md:9` and `docs/nix.md:9` say a plain
+- [x] `docs/development.md:9` and `docs/nix.md:9` say a plain
   `nix flake check`. Add `--option allow-import-from-derivation true`.
-- [ ] Add a reference for the server module options (autoscaler,
+- [x] Add a reference for the server module options (autoscaler,
   autoscalers, logCache, reaper, operatorKeys).
-- [ ] `docs/nix.md` should list all flake outputs.
-- [ ] Document the ~25 client `RWORKER_*` variables.
-- [ ] Document that `web.proxyUser` trusts `Remote-User`. The proxy must
+- [x] `docs/nix.md` should list all flake outputs.
+- [x] Document the ~25 client `RWORKER_*` variables.
+- [x] Document that `web.proxyUser` trusts `Remote-User`. The proxy must
   overwrite the header, and the 0660 socket is reachable by its group.
-- [ ] `-n` means lines, interval or dry-run depending on the action. Note it
+- [x] `-n` means lines, interval or dry-run depending on the action. Note it
   in the help, or drop the ambiguous short flags.
+  Documented in `docs/usage.md`.
 
 ### Dead code and hygiene
 
-- [ ] Remove or port the dead `tests/server-parity/*` scripts that need the
+- [x] Remove or port the dead `tests/server-parity/*` scripts that need the
   removed Python oracle, along with `examples/reaper-parity.rs` and the stale
   `SERVER-PARITY.md`. Wire `tests/completions.py` into CI.
 - [x] Add `__pycache__/` and `*.pyc` to `.gitignore`.
-- [ ] `server-module` is evaluated twice (`packages` and `checks` in
+- [x] `server-module` is evaluated twice (`packages` and `checks` in
   `flake.nix`). Drop `nixbot.toml` if nixbot is retired.
+  `nixbot.toml` stays: nixbot is still in use.
 - [ ] Rename the leftover nixbot markers (`NIXBOT-WORKER-HOSTKEY`,
   `nixbot-worker` metadata) in one coordinated change.
 
@@ -360,12 +369,12 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 
 ### Minor
 
-- [ ] Web console accessibility:
+- [x] Web console accessibility:
   - single-letter shortcuts need an off switch (WCAG 2.1.4);
   - tabs and palette ARIA (`aria-controls`, tabpanel, combobox,
     `aria-expanded`);
   - 44 px touch targets on `pointer: coarse`.
-- [ ] Web console state:
+- [x] Web console state:
   - `lock()` leaves log text and caches in memory;
   - `refreshJobs()` has no in-flight guard;
   - `eventKind` crashes on events without a `kind`;
@@ -373,13 +382,13 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   - a failed topic edit is not rolled back.
 - [ ] Tighten the CSP: drop `style-src-elem 'unsafe-inline'` with a nonce or
   hash, and set the security headers in one layer.
-- [ ] Server odds and ends:
+- [x] Server odds and ends:
   - `github_agent_api.rs:136` doesn't unlink a stale socket before bind;
   - the per-lease flock is held across `backend.status` and mesh calls;
   - `http.rs:50` allows plain http;
   - temporary `known_hosts.<id>` files can be left behind;
   - a corrupt `events.json` breaks `update` forever.
-- [ ] Client odds and ends:
+- [x] Client odds and ends:
   - overlay probes run sequentially (`state.rs:393`);
   - TUI `pump` reads unbounded lines;
   - `draw_text_content` refilters up to 20k lines per frame;
@@ -387,7 +396,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   - the `log-ssh/` ControlPath can pass the socket path limit;
   - a builders line breaks on identity paths with spaces;
   - `exec-job.sh` fails silently when the job name is taken.
-- [ ] Packaging odds and ends:
+- [x] Packaging odds and ends:
   - `PermitListen 127.0.0.1:*` for the relay accounts;
   - `limit_req` on the public runner endpoint;
   - workers open SSH on every interface;
@@ -395,3 +404,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   - `gl-linux-x64` runs an unpinned `apt-get install nix-bin`;
   - Home Assistant: `update_entity` raises `NotImplementedError`, services
     have no translations, and there is no reconfigure step.
+  Done: `limit_req`, build users, Home Assistant. By design: the
+  `PermitListen` wildcard (the job agent asks for a dynamic port) and SSH on
+  every interface (needed without an overlay). The `apt-get` install is not
+  in this repository.
