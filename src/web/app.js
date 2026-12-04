@@ -547,8 +547,18 @@ function renderBanner(now) {
   banner.replaceChildren(icon("alert"), text, actions);
 }
 
-function searchMatch(row, search) {
-  return !search || JSON.stringify(row).toLowerCase().includes(search);
+// Row objects are replaced on every refresh, so the lowercase text of a row
+// is computed once per row, not once per keystroke.
+const searchText = new WeakMap();
+function searchMatch(row, search, cache = true) {
+  if (!search) return true;
+  if (!cache) return JSON.stringify(row).toLowerCase().includes(search);
+  let text = searchText.get(row);
+  if (text === undefined) {
+    text = JSON.stringify(row).toLowerCase();
+    searchText.set(row, text);
+  }
+  return text.includes(search);
 }
 
 function render() {
@@ -575,7 +585,7 @@ function render() {
   // Jobs also match the topic and agent shown in the list.
   const workerOf = view === "jobs" && search ? new Map((state.rows.workers || []).map((worker) => [worker.name, worker])) : null;
   const searchable = (row) => workerOf ? { ...row, topic: row.topic || workerOf.get(row.worker)?.topic, agent: workerOf.get(row.worker)?.agent } : row;
-  let visible = source.filter((row) => searchMatch(searchable(row), search) && test(row, now));
+  let visible = source.filter((row) => searchMatch(searchable(row), search, !workerOf) && test(row, now));
   if (view === "events") visible = visible.slice().reverse();
   const key = JSON.stringify([view, prefs.layout, state.filters[view], state.sort, state.tableSort, state.jobSort, state.profileSort, search, state.limit,
     state.selected?.name, state.job, view === "jobs" ? (state.rows.workers || []).length : 0, Math.floor(now / 20), visible]);
@@ -2312,7 +2322,12 @@ function buildLogPane(row) {
   input.placeholder = "Filter lines";
   input.value = state.logQuery;
   input.setAttribute("aria-label", "Filter log lines");
-  input.addEventListener("input", () => { state.logQuery = input.value; setLog(state.logText, { keepEnd: false }); });
+  let filterTimer;
+  input.addEventListener("input", () => {
+    state.logQuery = input.value;
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => setLog(state.logText, { keepEnd: false }), 150);
+  });
   search.append(input);
   const toggle = (label, ic, on, change, title) => {
     const node = iconButton(ic, title, () => {
@@ -3461,6 +3476,7 @@ $("search").addEventListener("keyup", (event) => {
 window.addEventListener("resize", () => { const panel = $("log-search-suggestions"); if (panel) placeLogSuggestions(panel); });
 $("search").addEventListener("scroll", updateLogSearchHighlight, { passive: true });
 
+let searchTimer;
 $("search").addEventListener("input", (event) => {
   if (state.view === "logs" && !state.selected) {
     if (event.isTrusted) logSearchDismissed = false;
@@ -3469,7 +3485,8 @@ $("search").addEventListener("input", (event) => {
     return;
   }
   state.limit = 200;
-  render();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(render, 150);
 });
 for (const dialog of document.querySelectorAll("dialog:not(#terminal-dialog)")) {
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
