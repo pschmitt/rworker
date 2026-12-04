@@ -534,6 +534,10 @@ fn gateway_builder(ctx: &Ctx, options: GatewayArgs) -> R {
         .gateway
         .or_else(|| env("RWORKER_BUILDER_HOST"))
         .unwrap_or_else(|| ctx.control_host.clone());
+    if host.is_empty() {
+        ctx.err(state::MISSING_CONTROL_HOST);
+        return Err(Fail(1));
+    }
     let (hostname, known_key) = gateway_host(ctx, &host)?;
     let key = match options.host_key.or_else(|| env("RWORKER_BUILDER_HOST_KEY")) {
         Some(key) => key,

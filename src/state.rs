@@ -12,6 +12,9 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
 
+pub const MISSING_CONTROL_HOST: &str =
+    "rworker: RWORKER_HOST is not set: set it to the SSH destination of the control host";
+
 /// `ssh CONTROL rworker ARGS...` over one shared connection (kept 10 min):
 /// repeated calls (ls --watch, the completions' refresh) skip the handshake.
 pub fn control_cmd<S: AsRef<str>>(ctx: &Ctx, args: &[S]) -> Command {
@@ -36,6 +39,16 @@ pub fn control_cmd<S: AsRef<str>>(ctx: &Ctx, args: &[S]) -> Command {
 }
 
 pub fn control_ssh_cmd<S: AsRef<str>>(ctx: &Ctx, args: &[S]) -> Command {
+    if ctx.control_host.is_empty() {
+        // Fails like an unreachable control host (exit 255), with the reason.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "printf '%s\\n' \"$0\" >&2; exit 255",
+            MISSING_CONTROL_HOST,
+        ]);
+        return cmd;
+    }
     let _ = fs::create_dir_all(&ctx.state_dir);
     let mut cmd = Command::new("ssh");
     cmd.args(["-q", "-o", "BatchMode=yes"]);
@@ -412,12 +425,20 @@ pub fn worker_ip(ctx: &Ctx, name: &str) -> R<String> {
 /// rather than reach whichever worker holds that IP now. A failure leaves
 /// no options if the host key is unavailable.
 pub fn ssh_opts(ctx: &Ctx, name: &str) -> Vec<String> {
-    ssh_opts_with_relay(ctx, name, local_relay())
+    ssh_opts_with_relay(ctx, name, relay_is_local(ctx))
 }
 
 /// Commands the web console runs on the control host reach hosted workers
 /// through the local relay port, as its terminal does, instead of an SSH
 /// proxy back into the control host.
+/// Hosted relay ports are local: requested by the caller, or on the
+/// controller (a control socket and no control host).
+pub fn relay_is_local(ctx: &Ctx) -> bool {
+    local_relay()
+        || (ctx.control_host.is_empty()
+            && std::env::var_os("RWORKER_CONTROL_SOCKET").is_some_and(|path| !path.is_empty()))
+}
+
 pub fn local_relay() -> bool {
     std::env::var_os("RWORKER_LOCAL_RELAY").is_some_and(|value| !value.is_empty())
 }

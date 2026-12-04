@@ -79,7 +79,7 @@ impl Ctx {
         };
         Ctx {
             me,
-            control_host: env_or("RWORKER_HOST", "rofl-10"),
+            control_host: env("RWORKER_HOST"),
             state_dir: PathBuf::from(state_base).join("rworker"),
             home,
             user: env("USER"),

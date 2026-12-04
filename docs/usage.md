@@ -236,7 +236,7 @@ draws.
 
 | Variable | Meaning |
 | --- | --- |
-| `RWORKER_HOST` | Control host (an SSH destination) |
+| `RWORKER_HOST` | Control host (an SSH destination); required, there is no default |
 | `RWORKER_KEY` | Public key file handed to new workers (default `~/.ssh/id_ed25519.pub`) |
 | `RWORKER_USER` | Login user override |
 | `RWORKER_AGENT_ID`, `CONCORD_AGENT_ID` | Agent id recorded on `up` and `claim` |

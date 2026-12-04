@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+
 - The web console shows archived job logs again: a per-worker log stream with no live log falls back to the archive instead of waiting forever.
 
 - A worker whose OpenStack create response cannot be read is deleted instead of being left running untracked.

@@ -75,7 +75,8 @@ in
       default = null;
       example = "control.example.com";
       description = ''
-        SSH destination of the control host (`RWORKER_HOST`). Its address
+        SSH destination of the control host (`RWORKER_HOST`), required by
+        the client unless the environment sets it. Its address
         and host key belong in your SSH configuration.
       '';
     };

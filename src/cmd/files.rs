@@ -85,7 +85,7 @@ fn ssh_command_with_options(ctx: &Ctx, args: &[String], extra: &[&str]) -> R<Com
     }
     let ip = state::worker_ip(ctx, &t.name)?;
     let web_terminal = !extra.is_empty();
-    let local_relay = web_terminal || state::local_relay();
+    let local_relay = web_terminal || state::relay_is_local(ctx);
     let user = if local_relay && state::hosted_id(&t.name).is_some() {
         // The controller may set a default login for its OpenStack workers.
         state::worker_field(ctx, &t.name, "user")?

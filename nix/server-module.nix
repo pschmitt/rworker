@@ -9,11 +9,16 @@ let
   cfg = config.services.rworker;
   inventoryDirectory = "/run/rworker-inventory";
   eventDirectory = "/var/lib/rworker-events";
-  eventEnvironment = {
+  # Client commands the controller runs (web console, logs, events) and its
+  # local client name the controller as their control host.
+  controlHostEnvironment = lib.optionalAttrs (cfg.controlHost != null) {
+    RWORKER_HOST = cfg.controlHost;
+  };
+  eventEnvironment = controlHostEnvironment // {
     RWORKER_EVENT_DIRECTORY = eventDirectory;
     RWORKER_EVENT_RETENTION_DAYS = toString cfg.logCache.retentionDays;
   };
-  logReaderEnvironment = {
+  logReaderEnvironment = controlHostEnvironment // {
     RWORKER_CONTROL_SOCKET = socket;
   }
   // lib.optionalAttrs (cfg.logCache.workerUser != null) {
@@ -110,6 +115,7 @@ let
     postBuild = ''
       wrapProgram "$out/bin/rworker" \
         --set RWORKER_CONTROL_SOCKET ${socket} \
+        ${lib.optionalString (cfg.controlHost != null) "--set-default RWORKER_HOST ${lib.escapeShellArg cfg.controlHost}"} \
         --set RWORKER_CONTROL_SSH_COMPAT 1 \
         ${lib.optionalString cfg.builderGateway.enable "--set RWORKER_BUILDER_ARCHIVE 1"} \
         ${lib.optionalString (cfg.logCache.operator != null) (
@@ -498,6 +504,17 @@ in
       type = lib.types.package;
       description = "The rworker package providing both client and server.";
     };
+    controlHost = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = config.networking.hostName;
+      defaultText = lib.literalExpression "config.networking.hostName";
+      example = "control.example.com";
+      description = ''
+        SSH name of this controller as clients reach it (`RWORKER_HOST` for
+        the client commands it runs). It appears in Nix builder lines the
+        web console hands out for GitHub-hosted workers.
+      '';
+    };
     settingsFile = lib.mkOption {
       type = lib.types.str;
       example = "/run/secrets/rworker-settings.json";
@@ -591,7 +608,7 @@ in
               pkgs.coreutils
               pkgs.openssh
             ];
-            environment = {
+            environment = controlHostEnvironment // {
               RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
             }
             // lib.optionalAttrs (cfg.web.enable && webOrigin != null) {
