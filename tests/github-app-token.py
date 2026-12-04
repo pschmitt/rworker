@@ -79,8 +79,11 @@ class MintTest(unittest.TestCase):
         with mock.patch.object(module.subprocess, "check_output", return_value=b"sig"):
             jwt = module.app_jwt("12345", "key", 1000)
         header, claims, signature = jwt.split(".")
-        pad = lambda value: value + "=" * (-len(value) % 4)
-        decode = lambda value: json.loads(module.base64.urlsafe_b64decode(pad(value)))
+
+        def decode(value):
+            padded = value + "=" * (-len(value) % 4)
+            return json.loads(module.base64.urlsafe_b64decode(padded))
+
         self.assertEqual(decode(header)["alg"], "RS256")
         self.assertEqual(decode(claims), {"iat": 955, "exp": 1300, "iss": "12345"})
 

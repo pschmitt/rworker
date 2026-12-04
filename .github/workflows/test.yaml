@@ -26,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 tests/mcp/test-rworker-mcp.py
+      - run: python3 tests/github-app-token.py
   # Drives the Bash and Zsh completions through real line editors.
   completions:
     runs-on: ubuntu-latest
