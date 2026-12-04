@@ -30,6 +30,12 @@ pub(super) fn serve(config: &str, socket: &str) -> io::Result<()> {
         .enable_time()
         .build()?
         .block_on(async {
+            // A socket left by a crashed instance would fail the bind.
+            match fs::remove_file(socket) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
             let listener = tokio::net::UnixListener::bind(socket)?;
             fs::set_permissions(socket, fs::Permissions::from_mode(0o660))?;
             let app = Router::new()
