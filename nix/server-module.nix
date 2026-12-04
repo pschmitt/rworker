@@ -727,6 +727,7 @@ in
               RuntimeDirectoryMode = "0750";
               UMask = if cfg.web.enable then "0077" else "0007";
               Restart = "on-failure";
+              RestartSec = "5s";
               ExecStart = command [
                 "server"
                 cfg.settingsFile
@@ -852,6 +853,7 @@ in
                   StateDirectoryMode = "0700";
                   UMask = "0077";
                   Restart = "on-failure";
+                  RestartSec = "5s";
                   ExecStartPre = "${pkgs.coreutils}/bin/rm -f ${apiSocket}";
                   ExecStart = command [
                     "server"
@@ -1230,6 +1232,7 @@ in
             StateDirectoryMode = "0700";
             UMask = "0077";
             Restart = "on-failure";
+            RestartSec = "5s";
             ExecStart = command [ "__collect-job-events" ];
           };
         };
@@ -1287,6 +1290,7 @@ in
             "autoscale"
           ];
           Restart = "on-failure";
+          RestartSec = "5s";
         };
       };
     })
@@ -1311,6 +1315,7 @@ in
               "autoscale"
             ];
             Restart = "on-failure";
+            RestartSec = "5s";
           };
         }
       ) cfg.autoscalers;
