@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- The console's assets carry an ETag, so a reload revalidates them with a 304 instead of downloading them again.
+
 - Buttons, filter chips, tabs and palette rows are at least 44 px on touch screens.
 
 - The web console's worker tabs and command palette expose proper ARIA roles and relationships, and the tabs work with the arrow keys.

@@ -50,8 +50,9 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
     router
         .route(
             "/",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 asset(
+                    &headers,
                     "text/html; charset=utf-8",
                     include_str!("../web/index.html"),
                 )
@@ -59,12 +60,19 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
         )
         .route(
             "/assets/app.css",
-            get(|| async { asset("text/css; charset=utf-8", include_str!("../web/app.css")) }),
+            get(|headers: HeaderMap| async move {
+                asset(
+                    &headers,
+                    "text/css; charset=utf-8",
+                    include_str!("../web/app.css"),
+                )
+            }),
         )
         .route(
             "/assets/app.js",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 asset(
+                    &headers,
                     "text/javascript; charset=utf-8",
                     include_str!("../web/app.js"),
                 )
@@ -84,16 +92,25 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
         )
         .route(
             "/assets/favicon.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../web/favicon.svg")) }),
+            get(|headers: HeaderMap| async move {
+                asset(
+                    &headers,
+                    "image/svg+xml",
+                    include_str!("../web/favicon.svg"),
+                )
+            }),
         )
         .route(
             "/assets/logo.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../web/logo.svg")) }),
+            get(|headers: HeaderMap| async move {
+                asset(&headers, "image/svg+xml", include_str!("../web/logo.svg"))
+            }),
         )
         .route(
             "/assets/manifest.webmanifest",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 asset(
+                    &headers,
                     "application/manifest+json",
                     include_str!("../web/manifest.webmanifest"),
                 )
@@ -103,8 +120,9 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
             // Under /assets/ like the rest, but allowed to control the whole
             // console, so a proxy needs no extra location for it.
             "/assets/sw.js",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 let mut response = asset(
+                    &headers,
                     "text/javascript; charset=utf-8",
                     include_str!("../web/sw.js"),
                 );
@@ -117,26 +135,43 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
         )
         .route(
             "/assets/icon-192.png",
-            get(|| async { binary("image/png", include_bytes!("../web/icon-192.png")) }),
+            get(|headers: HeaderMap| async move {
+                binary(&headers, "image/png", include_bytes!("../web/icon-192.png"))
+            }),
         )
         .route(
             "/assets/icon-512.png",
-            get(|| async { binary("image/png", include_bytes!("../web/icon-512.png")) }),
+            get(|headers: HeaderMap| async move {
+                binary(&headers, "image/png", include_bytes!("../web/icon-512.png"))
+            }),
         )
         .route(
             "/assets/icon-maskable-512.png",
-            get(|| async { binary("image/png", include_bytes!("../web/icon-maskable-512.png")) }),
+            get(|headers: HeaderMap| async move {
+                binary(
+                    &headers,
+                    "image/png",
+                    include_bytes!("../web/icon-maskable-512.png"),
+                )
+            }),
         )
         .route(
             "/assets/apple-touch-icon.png",
-            get(|| async { binary("image/png", include_bytes!("../web/apple-touch-icon.png")) }),
+            get(|headers: HeaderMap| async move {
+                binary(
+                    &headers,
+                    "image/png",
+                    include_bytes!("../web/apple-touch-icon.png"),
+                )
+            }),
         )
         .merge(log_stream::routes())
         .merge(terminal::routes())
         .route(
             "/assets/xterm.js",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 asset(
+                    &headers,
                     "text/javascript; charset=utf-8",
                     include_str!("../web/xterm.js"),
                 )
@@ -144,8 +179,9 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
         )
         .route(
             "/assets/xterm-fit.js",
-            get(|| async {
+            get(|headers: HeaderMap| async move {
                 asset(
+                    &headers,
                     "text/javascript; charset=utf-8",
                     include_str!("../web/xterm-fit.js"),
                 )
@@ -153,7 +189,13 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
         )
         .route(
             "/assets/xterm.css",
-            get(|| async { asset("text/css; charset=utf-8", include_str!("../web/xterm.css")) }),
+            get(|headers: HeaderMap| async move {
+                asset(
+                    &headers,
+                    "text/css; charset=utf-8",
+                    include_str!("../web/xterm.css"),
+                )
+            }),
         )
         .route("/v1/automation/workers", get(automation_workers))
         .route(
@@ -273,19 +315,41 @@ fn same_origin(headers: &HeaderMap) -> bool {
 
 const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
-fn asset(content_type: &'static str, body: &'static str) -> Response {
-    binary(content_type, body.as_bytes())
+fn asset(headers: &HeaderMap, content_type: &'static str, body: &'static str) -> Response {
+    binary(headers, content_type, body.as_bytes())
 }
 
-fn binary(content_type: &'static str, body: &'static [u8]) -> Response {
+/// A strong validator for a build-time asset; the body is the whole identity.
+fn etag(body: &[u8]) -> String {
+    let hash = body.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("\"{hash:016x}-{}\"", body.len())
+}
+
+fn binary(headers: &HeaderMap, content_type: &'static str, body: &'static [u8]) -> Response {
+    let tag = etag(body);
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|given| given.split(',').any(|item| item.trim() == tag));
+    let common = [
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::CONTENT_SECURITY_POLICY, CONSOLE_CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ];
+    // The unchanged assets (489 KB of xterm.js among them) are revalidated,
+    // not downloaded again.
+    if fresh {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag)], common).into_response();
+    }
     (
         [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "no-cache"),
-            (header::CONTENT_SECURITY_POLICY, CONSOLE_CSP),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::REFERRER_POLICY, "no-referrer"),
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::ETAG, tag),
         ],
+        common,
         body,
     )
         .into_response()
@@ -1032,6 +1096,25 @@ async fn action(headers: HeaderMap, body: Bytes) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assets_are_revalidated_with_their_etag() {
+        let first = asset(&HeaderMap::new(), "text/css", "body {}");
+        assert_eq!(first.status(), StatusCode::OK);
+        let tag = first.headers()[header::ETAG].clone();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_NONE_MATCH, tag.clone());
+        let again = asset(&headers, "text/css", "body {}");
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(again.headers()[header::ETAG], tag);
+        assert!(
+            again
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY)
+        );
+        let changed = asset(&headers, "text/css", "body { margin: 0 }");
+        assert_eq!(changed.status(), StatusCode::OK);
+    }
 
     #[test]
     fn command_detail_keeps_the_last_lines_and_masks_secrets() {
