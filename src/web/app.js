@@ -1580,7 +1580,9 @@ async function refresh(manual = false) {
     const data = await request(view);
     if (state.token !== access) return;
     state.rows[view] = Array.isArray(data) ? data : [];
-    if (view !== "workers" && !state.rows.workers) {
+    // The Jobs view offers SSH, extend and delete per worker, so it needs
+    // fresh workers, not whatever was loaded last.
+    if (view !== "workers" && (!state.rows.workers || view === "jobs")) {
       state.rows.workers = await request("workers");
     }
     const stale = state.inventoryStale && view === "workers";
@@ -3365,7 +3367,7 @@ function followInventory() {
   stream = socket;
   socket.onopen = () => { if (state.token) socket.send(state.token); };
   socket.onmessage = ({data}) => {
-    if (data === "updated" && state.view === "workers") refresh();
+    if (data === "updated" && (state.view === "workers" || state.view === "jobs")) refresh();
     if (data === "jobs") refreshJobs();
     if (data === "updated" || data === "jobs") pollEvents();
   };
