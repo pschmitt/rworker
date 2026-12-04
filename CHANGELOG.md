@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The web console shows archived job logs again: a per-worker log stream with no live log falls back to the archive instead of waiting forever.
+
 - A worker whose OpenStack create response cannot be read is deleted instead of being left running untracked.
 
 - CI leases whose dispatch never returned a run end when they expire instead of staying listed forever.

@@ -211,7 +211,10 @@ fn log_args(view: &str, worker: &str, job: Option<&str>) -> Result<Vec<String>, 
         return Err(super::NOT_FOUND);
     }
     let (mut args, _) = worker_command(view, worker, job)?;
-    args.push("--follow".into());
+    // Like the global stream: the console shows lifecycle events itself, and
+    // a follow that waits for them never ends, so a job that is only in the
+    // archive would never fall back to it.
+    args.extend(["--follow".into(), "--no-events".into()]);
     Ok(args)
 }
 
