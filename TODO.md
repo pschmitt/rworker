@@ -265,9 +265,9 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   `simple.rs:113`, `jobs.rs:31`).
 - [x] `RWORKER_PROBE_TIMEOUT=inf` panics in `Duration::from_secs_f64`
   (`state.rs:320`).
-- [ ] Consider making the push of local Nix `access-tokens` opt-in for
+- [x] Consider making the push of local Nix `access-tokens` opt-in for
   `exec`.
-  Needs a decision: it changes the default behaviour.
+  Decided: keep pushing them by default.
 
 ### Packaging, CI and integrations
 
