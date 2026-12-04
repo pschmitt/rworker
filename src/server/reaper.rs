@@ -42,7 +42,14 @@ impl Policy {
     pub fn before_probe(&self, worker: &Worker, now: f64) -> BeforeProbe {
         if !worker.host_key_present && now - worker.created_at.unwrap_or(now) > self.boot_timeout {
             BeforeProbe::DeleteUnready
-        } else if worker.expires_at == 0.0 || worker.expires_at > now {
+        } else if worker.expires_at == 0.0 {
+            // No expiry recorded: only the maximum lifetime can end it.
+            if now >= self.lifetime_end(worker, now) {
+                BeforeProbe::DeleteAtMaximumLifetime
+            } else {
+                BeforeProbe::Keep
+            }
+        } else if worker.expires_at > now {
             BeforeProbe::Keep
         } else if now >= self.lifetime_end(worker, now) {
             BeforeProbe::DeleteAtMaximumLifetime
@@ -119,6 +126,16 @@ mod tests {
         let w = worker(false, 1000.0, 8200.0);
         assert_eq!(POLICY.before_probe(&w, 1500.0), BeforeProbe::Keep);
         assert_eq!(POLICY.before_probe(&w, 2000.0), BeforeProbe::DeleteUnready);
+    }
+
+    #[test]
+    fn a_worker_without_expiry_still_ends_at_the_maximum_lifetime() {
+        let w = worker(true, 1000.0, 0.0);
+        assert_eq!(POLICY.before_probe(&w, 2000.0), BeforeProbe::Keep);
+        assert_eq!(
+            POLICY.before_probe(&w, 1000.0 + 86400.0),
+            BeforeProbe::DeleteAtMaximumLifetime
+        );
     }
 
     #[test]
