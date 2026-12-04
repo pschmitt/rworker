@@ -838,3 +838,273 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod session_tests {
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const IDLE: u64 = 600;
+
+    /// A gateway state directory.
+    struct Dirs(PathBuf);
+
+    impl Dirs {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let base = std::env::temp_dir().join(format!(
+                "rworker-gateway-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            fs::create_dir_all(base.join("lease")).unwrap();
+            Self(base)
+        }
+
+        fn lease_dir(&self) -> PathBuf {
+            self.0.join("lease")
+        }
+
+        fn lease(&self) -> Option<Value> {
+            load(&self.lease_dir()).unwrap()
+        }
+
+        fn save(&self, lease: &Value) {
+            save(&self.lease_dir(), lease).unwrap();
+        }
+    }
+
+    impl Drop for Dirs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A leased worker, last used `idle_for` seconds ago.
+    fn saved_lease(name: &str, idle_for: u64) -> Value {
+        json!({
+            "name": name, "ip": "192.0.2.1", "host_key": "ssh-ed25519 AAAA",
+            "expires_at": now() + 3600, "owner": "alice", "profile": "standard",
+            "last_use": now() - idle_for,
+        })
+    }
+
+    struct FakeWorkers {
+        ready: Cell<bool>,
+        provision_fails: Cell<bool>,
+        remove_fails: Cell<bool>,
+        serve_result: RefCell<Result<i32, String>>,
+        calls: RefCell<Vec<&'static str>>,
+        provisioned: Cell<u32>,
+        directory: PathBuf,
+        /// What `serve` saw of the session's locks.
+        locks: RefCell<Option<(bool, bool)>>,
+    }
+
+    impl FakeWorkers {
+        fn new(dirs: &Dirs) -> Self {
+            Self {
+                ready: Cell::new(true),
+                provision_fails: Cell::new(false),
+                remove_fails: Cell::new(false),
+                serve_result: RefCell::new(Ok(7)),
+                calls: RefCell::new(Vec::new()),
+                provisioned: Cell::new(0),
+                directory: dirs.lease_dir(),
+                locks: RefCell::new(None),
+            }
+        }
+
+        fn calls(&self) -> Vec<&'static str> {
+            self.calls.borrow().clone()
+        }
+
+        /// Whether a lock can be taken exclusively right now. Another test's
+        /// fork can briefly share a descriptor, so ask again before saying no.
+        fn free(&self, name: &str) -> bool {
+            (0..100).any(|attempt| {
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                lock(&self.directory.join(name), libc::LOCK_EX | libc::LOCK_NB).is_ok()
+            })
+        }
+    }
+
+    impl Workers for FakeWorkers {
+        fn ready(&self, _: &Value, _: &Value) -> bool {
+            self.calls.borrow_mut().push("ready");
+            self.ready.get()
+        }
+
+        fn remove(
+            &self,
+            _: &Value,
+            directory: &Path,
+            _: &Value,
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            self.calls.borrow_mut().push("remove");
+            if self.remove_fails.get() {
+                return Err("worker is no longer owned by the builder gateway".into());
+            }
+            fs::remove_file(directory.join("lease.json"))?;
+            Ok(())
+        }
+
+        fn provision(
+            &self,
+            _: &Value,
+            _: &Target,
+            _: &str,
+            owner: &str,
+        ) -> Result<Value, Box<dyn std::error::Error>> {
+            self.calls.borrow_mut().push("provision");
+            if self.provision_fails.get() {
+                return Err("no quota left".into());
+            }
+            self.provisioned.set(self.provisioned.get() + 1);
+            let mut lease = saved_lease(&format!("adhoc-{}", self.provisioned.get()), 0);
+            lease["owner"] = json!(owner);
+            Ok(lease)
+        }
+
+        fn serve(
+            &self,
+            _: &Value,
+            _: &Value,
+            _: IpAddr,
+            _: &str,
+        ) -> Result<i32, Box<dyn std::error::Error>> {
+            self.calls.borrow_mut().push("serve");
+            // The state lock is not held for the whole build, but idle
+            // cleanup stays out while the session runs.
+            let state_free = self.free("state.lock");
+            let idle_blocked = idle_lock(&self.directory).unwrap().is_none();
+            *self.locks.borrow_mut() = Some((state_free, idle_blocked));
+            self.serve_result.borrow().clone().map_err(Into::into)
+        }
+    }
+
+    fn run(dirs: &Dirs, workers: &FakeWorkers) -> Result<i32, String> {
+        session(
+            &json!({}),
+            &dirs.0,
+            &dirs.lease_dir(),
+            &Target::OpenStack("standard".into()),
+            "1h",
+            IDLE,
+            "alice",
+            workers,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn the_first_session_leases_a_worker_and_serves_its_daemon() {
+        let dirs = Dirs::new();
+        let workers = FakeWorkers::new(&dirs);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["provision", "serve"]);
+        let lease = dirs.lease().unwrap();
+        assert_eq!(lease["name"], "adhoc-1");
+        assert_eq!(lease["owner"], "alice");
+        assert_eq!(lease["logs_pending"], true);
+        assert!(lease["last_use"].as_u64().unwrap() >= now() - 5);
+        assert_eq!(*workers.locks.borrow(), Some((true, true)));
+        // Nothing holds the locks once the session is over.
+        assert!(idle_lock(&dirs.lease_dir()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_ready_lease_is_reused() {
+        let dirs = Dirs::new();
+        dirs.save(&saved_lease("adhoc-old", 10));
+        let workers = FakeWorkers::new(&dirs);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["ready", "serve"]);
+        assert_eq!(dirs.lease().unwrap()["name"], "adhoc-old");
+    }
+
+    #[test]
+    fn a_lease_that_does_not_answer_is_replaced() {
+        let dirs = Dirs::new();
+        dirs.save(&saved_lease("adhoc-old", 10));
+        let workers = FakeWorkers::new(&dirs);
+        workers.ready.set(false);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["ready", "remove", "provision", "serve"]);
+        assert_eq!(dirs.lease().unwrap()["name"], "adhoc-1");
+    }
+
+    #[test]
+    fn an_idle_lease_is_replaced_without_asking_whether_it_answers() {
+        let dirs = Dirs::new();
+        dirs.save(&saved_lease("adhoc-old", IDLE + 1));
+        let workers = FakeWorkers::new(&dirs);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["remove", "provision", "serve"]);
+        assert_eq!(dirs.lease().unwrap()["name"], "adhoc-1");
+    }
+
+    #[test]
+    fn an_expired_lease_is_replaced() {
+        let dirs = Dirs::new();
+        let mut lease = saved_lease("adhoc-old", 10);
+        lease["expires_at"] = json!(now() - 1);
+        dirs.save(&lease);
+        let workers = FakeWorkers::new(&dirs);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["remove", "provision", "serve"]);
+    }
+
+    #[test]
+    fn a_running_session_keeps_the_lease_even_if_it_does_not_answer() {
+        let dirs = Dirs::new();
+        dirs.save(&saved_lease("adhoc-old", IDLE + 1));
+        // Another build is running on the lease.
+        let _running = lock(&dirs.lease_dir().join("sessions.lock"), libc::LOCK_SH).unwrap();
+        let workers = FakeWorkers::new(&dirs);
+        workers.ready.set(false);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        assert_eq!(workers.calls(), ["serve"]);
+        assert_eq!(dirs.lease().unwrap()["name"], "adhoc-old");
+    }
+
+    #[test]
+    fn a_failed_removal_stops_the_session_before_leasing_again() {
+        let dirs = Dirs::new();
+        dirs.save(&saved_lease("adhoc-old", 10));
+        let workers = FakeWorkers::new(&dirs);
+        workers.ready.set(false);
+        workers.remove_fails.set(true);
+        let error = run(&dirs, &workers).unwrap_err();
+        assert!(error.contains("no longer owned"), "{error}");
+        assert_eq!(workers.calls(), ["ready", "remove"]);
+        assert_eq!(dirs.lease().unwrap()["name"], "adhoc-old");
+    }
+
+    #[test]
+    fn a_failed_lease_leaves_no_lease_behind() {
+        let dirs = Dirs::new();
+        let workers = FakeWorkers::new(&dirs);
+        workers.provision_fails.set(true);
+        assert_eq!(run(&dirs, &workers), Err("no quota left".into()));
+        assert_eq!(workers.calls(), ["provision"]);
+        assert!(dirs.lease().is_none());
+        // The state lock is free for the next session.
+        assert!(workers.free("state.lock"));
+    }
+
+    #[test]
+    fn a_failing_daemon_still_marks_the_logs_pending() {
+        let dirs = Dirs::new();
+        let workers = FakeWorkers::new(&dirs);
+        *workers.serve_result.borrow_mut() = Err("connection lost".into());
+        assert_eq!(run(&dirs, &workers), Err("connection lost".into()));
+        let lease = dirs.lease().unwrap();
+        assert_eq!(lease["logs_pending"], true);
+        assert!(idle_lock(&dirs.lease_dir()).unwrap().is_some());
+    }
+}
