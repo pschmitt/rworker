@@ -3,11 +3,21 @@
 // Keeps a copy of the console's shell (page, styles, scripts, icons) so the
 // installed app opens offline. Console data under /v1/ and anything that is not a
 // plain same-origin GET always goes to the network and is never stored.
-const CACHE = "rworker-shell-2";
+const CACHE = "rworker-shell-3";
 const SHELL = [
   "/",
   "/assets/app.css",
   "/assets/app.js",
+  "/assets/modules/state.js",
+  "/assets/modules/dom.js",
+  "/assets/modules/format.js",
+  "/assets/modules/views.js",
+  "/assets/modules/detail.js",
+  "/assets/modules/logs.js",
+  "/assets/modules/forms.js",
+  "/assets/modules/palette.js",
+  "/assets/modules/term.js",
+  "/assets/modules/net.js",
   "/assets/favicon.svg",
   "/assets/logo.svg",
   "/assets/agents.woff2?v=5",

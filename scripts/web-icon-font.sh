@@ -2,7 +2,7 @@
 # Rebuild src/web/agents.woff2, the web console's icon font: a subset of
 # Nerd Fonts' "Symbols Nerd Font" with every glyph the current file has
 # (agent icons) plus the worker and profile glyphs below. Keep the list in sync
-# with src/web/app.js and src/pool_icon.rs.
+# with src/web/modules/format.js and src/pool_icon.rs.
 #
 #   nix shell --impure --expr 'let pkgs = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in pkgs.symlinkJoin { name = "rworker-icon-tools"; paths = [ pkgs.nerd-fonts.symbols-only (pkgs.python3.withPackages (p: [ p.fonttools p.brotli ])) ]; }' \
 #     -c bash scripts/web-icon-font.sh

@@ -26,6 +26,21 @@ const QUEUE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// Open update sockets; each polls the inventory every 250 ms.
 static UPDATES: Semaphore = Semaphore::const_new(32);
 
+/// The console's ES modules, served under `/assets/modules/`. `app.js` is the
+/// entry point and imports them.
+const MODULES: &[(&str, &str)] = &[
+    ("state.js", include_str!("../web/modules/state.js")),
+    ("dom.js", include_str!("../web/modules/dom.js")),
+    ("format.js", include_str!("../web/modules/format.js")),
+    ("views.js", include_str!("../web/modules/views.js")),
+    ("detail.js", include_str!("../web/modules/detail.js")),
+    ("logs.js", include_str!("../web/modules/logs.js")),
+    ("forms.js", include_str!("../web/modules/forms.js")),
+    ("palette.js", include_str!("../web/modules/palette.js")),
+    ("term.js", include_str!("../web/modules/term.js")),
+    ("net.js", include_str!("../web/modules/net.js")),
+];
+
 type Failure = (StatusCode, &'static str);
 const BAD_REQUEST: Failure = (StatusCode::BAD_REQUEST, "Invalid request.");
 const BAD_NAME: Failure = (
@@ -107,6 +122,15 @@ fn pages() -> Router<PathBuf> {
                     "text/css; charset=utf-8",
                     include_str!("../web/app.css"),
                 )
+            }),
+        )
+        .route(
+            "/assets/modules/{file}",
+            get(|Path(file): Path<String>, headers: HeaderMap| async move {
+                match MODULES.iter().find(|(name, _)| *name == file) {
+                    Some((_, body)) => asset(&headers, "text/javascript; charset=utf-8", body),
+                    None => failure(NOT_FOUND),
+                }
             }),
         )
         .route(
