@@ -38,9 +38,16 @@ DAEMON_ENVIRONMENT = frozenset({
     "PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 })
-# One authorized_keys entry: a key type first (so it cannot start with key
-# options such as command=), base64, and an optional printable comment.
+# One authorized_keys entry: optionally the restricting flags the controller
+# adds to the console and operator keys (only flags that take away rights, so
+# never command= or environment=), then a key type, base64 and an optional
+# printable comment.
+RESTRICTING_FLAG = (
+    r"(restrict|no-agent-forwarding|no-port-forwarding|no-X11-forwarding"
+    r"|no-user-rc|no-pty)"
+)
 PUBLIC_KEY = re.compile(
+    rf"({RESTRICTING_FLAG}(,{RESTRICTING_FLAG})* )?"
     r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
     r"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
     r" [A-Za-z0-9+/]+={0,3}( [ -~]*)?"

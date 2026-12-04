@@ -21,6 +21,14 @@ class PublicKeyTest(unittest.TestCase):
         self.assertTrue(module.valid_public_keys(KEY + "\n" + KEY + " second"))
         self.assertTrue(module.valid_public_keys("ssh-rsa AAAAB3NzaC1yc2E= c"))
 
+    def test_the_controllers_restricted_keys_are_accepted(self):
+        # The console and operator keys the controller appends to a lease.
+        restricted = (
+            "no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc " + KEY
+        )
+        self.assertTrue(module.valid_public_keys(KEY + "\n" + restricted))
+        self.assertTrue(module.valid_public_keys("restrict " + KEY + " c"))
+
     def test_options_and_extra_lines_are_refused(self):
         for text in (
             'command="id" ' + KEY,
@@ -29,6 +37,9 @@ class PublicKeyTest(unittest.TestCase):
             KEY + "\n\n" + KEY,
             KEY + "\r\ncommand=\"id\" " + KEY,
             KEY + ' c"\ncommand="x" ' + KEY,
+            'no-pty,environment="X=1" ' + KEY,
+            "no-pty," + KEY,
+            "permitopen " + KEY,
             "ssh-dss AAAAB3NzaC1kc3M=",
             "",
             None,
