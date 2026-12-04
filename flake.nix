@@ -23,15 +23,16 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           rworker = packageFor pkgs;
+          # Both outputs below use it: evaluate the NixOS system once.
+          server-module = import ./nix/server-module-check.nix {
+            inherit nixpkgs system;
+            serverModule = self.nixosModules.default;
+          };
         in
         {
           packages = {
             default = rworker;
-            inherit rworker;
-            server-module = import ./nix/server-module-check.nix {
-              inherit nixpkgs system;
-              serverModule = self.nixosModules.default;
-            };
+            inherit rworker server-module;
             rworker-mcp = rworker.mcp;
             lease-image = pkgs.callPackage ./nix/lease-image.nix { inherit rworker; };
             client-image = pkgs.callPackage ./nix/client-image.nix { inherit rworker; };
@@ -44,11 +45,7 @@
 
           # The package build runs the unit tests.
           checks = {
-            inherit rworker;
-            server-module = import ./nix/server-module-check.nix {
-              inherit nixpkgs system;
-              serverModule = self.nixosModules.default;
-            };
+            inherit rworker server-module;
             inventory-cache =
               pkgs.runCommand "rworker-inventory-cache-test"
                 {
@@ -135,6 +132,15 @@
                   cp -r ${./mcp} mcp
                   cp -r ${./tests} tests
                   python3 tests/mcp/test-rworker-mcp.py
+                  # The unit test fakes the SDK. Start the packaged server
+                  # against the real one and list its tools, so a broken
+                  # import or tool signature fails here.
+                  printf '%s\n' \
+                    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+                    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+                    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+                    | ${rworker.mcp}/bin/rworker-mcp --rworker ${pkgs.coreutils}/bin/true > tools.json
+                  grep -q '"exec_ephemeral"' tools.json
                   touch $out
                 '';
             # The worker image's controller units build (and their scripts
