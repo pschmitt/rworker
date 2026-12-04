@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- If the controller cannot read its CI leases, the worker list keeps showing the last known lease rows (marked `stale`) instead of failing; the error is logged.
+
 - A runner claim no longer blocks heartbeats and status requests for its CI lease while the controller creates the mesh keys; a claim that dies midway frees the lease again after 90 seconds.
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.

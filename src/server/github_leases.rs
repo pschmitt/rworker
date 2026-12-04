@@ -779,12 +779,67 @@ fn mesh_assignment(
     Ok(Some(assignment))
 }
 
+/// Rows of the CI leases of every forge. A forge whose leases cannot be read
+/// keeps showing its last successful rows, marked `"stale": true`, so its
+/// workers do not vanish from the list; the error is logged.
 pub(super) fn inventory(settings: &Value) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for forge in Forge::ALL {
-        rows.extend(provider_inventory(settings, forge)?);
+        match provider_inventory(settings, forge) {
+            Ok(live) => {
+                store_inventory(settings, forge, &live);
+                rows.extend(live);
+            }
+            Err(error) => {
+                eprintln!("List {} worker leases: {error}", forge.key());
+                rows.extend(cached_inventory(settings, forge));
+            }
+        }
     }
     Ok(rows)
+}
+
+/// Next to the inventory snapshots when the controller keeps those, else in
+/// the lease state directory.
+fn inventory_cache(settings: &Value, forge: Forge) -> Option<PathBuf> {
+    let name = format!("lease-rows-{}.json", forge.key());
+    let state = state_directory(&settings[forge.settings_key()])?;
+    let base = super::inventory_cache::directory().unwrap_or_else(|| state.to_path_buf());
+    Some(base.join(name))
+}
+
+/// Remember the rows of a successful listing. Best effort: a cache that
+/// cannot be written only loses the fallback.
+fn store_inventory(settings: &Value, forge: Forge, rows: &[Value]) {
+    let Some(path) = inventory_cache(settings, forge) else {
+        return;
+    };
+    let Ok(data) = serde_json::to_vec(rows) else {
+        return;
+    };
+    if fs::read(&path).is_ok_and(|current| current == data) {
+        return;
+    }
+    let pending = path.with_extension("pending");
+    let written = fs::write(&pending, &data).and_then(|()| fs::rename(&pending, &path));
+    if let Err(error) = written {
+        eprintln!("Cache {} worker lease rows: {error}", forge.key());
+        let _ = fs::remove_file(pending);
+    }
+}
+
+fn cached_inventory(settings: &Value, forge: Forge) -> Vec<Value> {
+    let rows: Vec<Value> = inventory_cache(settings, forge)
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|row| row["expires_at"].as_u64().is_some_and(|at| at > now()))
+        .map(|mut row| {
+            row["stale"] = json!(true);
+            row
+        })
+        .collect()
 }
 
 fn provider_inventory(settings: &Value, forge: Forge) -> Result<Vec<Value>, String> {
@@ -1367,6 +1422,29 @@ mod mesh_setup_tests {
         });
         write_lease(&dir, &lease).unwrap();
         assert!(claim_lease(&dir, &request(&[]), |_| Ok(None)).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_listing_serves_the_last_rows_as_stale() {
+        let dir = std::env::temp_dir().join(format!(
+            "rworker-inventory-{}-{}",
+            std::process::id(),
+            random_hex::<4>().unwrap()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let settings = json!({"githubActions": {"stateDirectory": dir}});
+        let rows = [
+            json!({"name": "gha-live", "expires_at": now() + 600}),
+            json!({"name": "gha-gone", "expires_at": now() - 1}),
+        ];
+        assert!(cached_inventory(&settings, Forge::GitHub).is_empty());
+        store_inventory(&settings, Forge::GitHub, &rows);
+        let cached = cached_inventory(&settings, Forge::GitHub);
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0]["name"], "gha-live");
+        assert_eq!(cached[0]["stale"], true);
+
         fs::remove_dir_all(dir).unwrap();
     }
 }
