@@ -1,9 +1,9 @@
 //! Interactive worker SSH over a same-origin, authenticated WebSocket.
 
-use super::{authorized, failure, log_stream, name, same_origin};
+use super::{authorized, log_stream, name, same_origin};
 use axum::Router;
 use axum::extract::Path;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -29,47 +29,85 @@ pub(super) fn routes() -> Router<PathBuf> {
     Router::new().route("/v1/ui/follow/ssh/{worker}", get(connect))
 }
 
+/// Close codes the console maps to a message. A browser cannot read the
+/// status of a refused upgrade, so every refusal is an accepted upgrade that
+/// closes at once with one of these.
+const UNAUTHORIZED: u16 = log_stream::CLOSE_UNAUTHORIZED;
+const FORBIDDEN: u16 = 4403;
+const BUSY: u16 = 4503;
+const FAILED: u16 = 4000;
+
 async fn connect(
     Path(worker): Path<String>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !same_origin(&headers) {
-        return failure((StatusCode::FORBIDDEN, "Invalid WebSocket origin."));
-    }
-    let check = authorized(&headers);
-    if let Err(error) = check
-        && error.0 != StatusCode::UNAUTHORIZED
-    {
-        return failure(error);
-    }
-    if let Err(error) = name(&worker) {
-        return failure(error);
-    }
-    let Ok(permit) = SESSIONS.try_acquire() else {
-        return failure((StatusCode::SERVICE_UNAVAILABLE, "Too many SSH sessions."));
-    };
+    let verdict = admit(&worker, &headers);
     upgrade
         .max_message_size(MAX_INPUT)
         .max_frame_size(MAX_INPUT)
         .on_upgrade(move |mut socket| async move {
-            let _permit = permit;
+            let (check, _permit) = match verdict {
+                Ok(admitted) => admitted,
+                Err((code, reason)) => return refuse(&mut socket, code, reason).await,
+            };
             let Ok(Some(Ok(Message::Text(request)))) = timeout(IO_TIMEOUT, socket.recv()).await
             else {
-                return;
+                return refuse(&mut socket, FAILED, "No SSH request received.").await;
             };
             let Ok(request) = serde_json::from_str::<Connect>(&request) else {
-                return;
+                return refuse(&mut socket, FAILED, "Invalid SSH request.").await;
             };
             if check.is_err() && !log_stream::authorize_token(&request.token) {
-                let _ = send(&mut socket, Message::Text("SSH access denied.".into())).await;
-                return;
+                return refuse(&mut socket, UNAUTHORIZED, "SSH access denied.").await;
             }
             if session(&mut socket, &worker, request.size).await.is_err() {
-                let _ = send(&mut socket, Message::Text("SSH session failed.".into())).await;
+                refuse(&mut socket, FAILED, "SSH session failed.").await;
             }
         })
         .into_response()
+}
+
+type Admitted = (
+    Result<(), super::Failure>,
+    tokio::sync::SemaphorePermit<'static>,
+);
+
+fn admit(worker: &str, headers: &HeaderMap) -> Result<Admitted, (u16, &'static str)> {
+    if !same_origin(headers) {
+        return Err((FORBIDDEN, "Invalid WebSocket origin."));
+    }
+    // A token holder is authorized by the first message (browsers cannot set
+    // headers); anything else that fails is final.
+    let check = authorized(headers);
+    if let Err((status, message)) = check
+        && status != StatusCode::UNAUTHORIZED
+    {
+        let code = if status == StatusCode::SERVICE_UNAVAILABLE {
+            BUSY
+        } else {
+            FORBIDDEN
+        };
+        return Err((code, message));
+    }
+    name(worker).map_err(|_| (FAILED, "Invalid worker name."))?;
+    let permit = SESSIONS
+        .try_acquire()
+        .map_err(|_| (BUSY, "Too many SSH sessions."))?;
+    Ok((check, permit))
+}
+
+/// Tell the console why, as text for its status line, then close with CODE.
+async fn refuse(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = send(socket, Message::Text(reason.into())).await;
+    let _ = send(
+        socket,
+        Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        })),
+    )
+    .await;
 }
 
 #[derive(Deserialize)]

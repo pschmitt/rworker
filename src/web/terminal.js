@@ -25,7 +25,7 @@ function keyButton(label, onClick, title) {
   return node;
 }
 
-function openTerminal(worker, token) {
+function openTerminal(worker) {
   const screen = $("terminal-screen");
   const status = $("terminal-status");
   if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
@@ -46,42 +46,80 @@ function openTerminal(worker, token) {
 
   const url = new URL("/v1/ui/follow/ssh/" + encodeURIComponent(worker), location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(url);
-  socket.binaryType = "arraybuffer";
+  const reconnect = $("terminal-reconnect");
+  let socket;
   let ready = false;
   // The console asks before closing a live session.
   window.terminalLive = () => ready;
   const dimensions = () => ({ cols: Math.min(terminal.cols, 512), rows: Math.min(terminal.rows, 256) });
-  socket.onopen = () => {
-    socket.send(JSON.stringify({ token, size: dimensions() }));
+
+  // The server accepts the upgrade and then closes with one of these codes,
+  // because a browser cannot tell a 401, 403 or 503 on the upgrade apart.
+  const closeMessages = {
+    4401: "Not signed in. Reload the console and sign in again.",
+    4403: "This account may not use SSH on this console.",
+    4503: "The console is busy: too many SSH sessions. Try again shortly.",
   };
-  let failed = false;
-  socket.onmessage = ({ data }) => {
-    if (typeof data === "string") {
-      status.textContent = data;
-      ready = data === "SSH session opened.";
-      failed = !ready;
-      if (ready) socket.send(JSON.stringify(dimensions()));
-    } else {
-      terminal.write(new Uint8Array(data));
-    }
-  };
-  socket.onerror = () => {
-    failed = true;
-    status.textContent = "Could not connect to the SSH terminal. The console may be at its session limit, or your sign-in expired; close this and try again.";
-  };
-  socket.onclose = () => {
-    if (!failed) status.textContent = ready ? "Disconnected" : "SSH connection closed.";
+
+  function connect() {
+    reconnect.hidden = true;
+    let token = "";
+    try { token = sessionStorage.getItem("rworker.operator") || ""; } catch { /* Storage disabled. */ }
+    const current = new WebSocket(url);
+    socket = current;
+    current.binaryType = "arraybuffer";
     ready = false;
-    terminal.options.disableStdin = true;
+    let failed = false;
+    status.textContent = "Connecting…";
+    current.onopen = () => {
+      current.send(JSON.stringify({ token, size: dimensions() }));
+    };
+    current.onmessage = ({ data }) => {
+      if (socket !== current) return;
+      if (typeof data === "string") {
+        status.textContent = data;
+        ready = data === "SSH session opened.";
+        failed = !ready;
+        if (ready) current.send(JSON.stringify(dimensions()));
+      } else {
+        terminal.write(new Uint8Array(data));
+      }
+    };
+    current.onerror = () => {
+      if (socket !== current) return;
+      failed = true;
+      status.textContent = "Could not connect to the SSH terminal. The console may be at its session limit, or your sign-in expired; Reconnect to try again.";
+    };
+    current.onclose = (event) => {
+      if (socket !== current) return;
+      const message = closeMessages[event.code];
+      if (message) status.textContent = message;
+      else if (!failed) status.textContent = ready ? "Disconnected" : "SSH connection closed.";
+      ready = false;
+      terminal.options.disableStdin = true;
+      // Nothing to retry when the account is refused.
+      reconnect.hidden = event.code === 4403;
+    };
+    terminal.options.disableStdin = false;
+  }
+  reconnect.onclick = () => {
+    if (socket && socket.readyState <= WebSocket.OPEN) {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+      socket.close();
+    }
+    terminal.reset();
+    connect();
+    terminal.focus();
   };
+  connect();
 
   const encode = new TextEncoder();
   function input(bytes) {
     if (!ready || socket.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount + bytes.length > 512 * 1024) {
       status.textContent = "SSH connection is too slow.";
-      failed = true;
+      ready = false;
+      socket.onclose = () => { reconnect.hidden = false; terminal.options.disableStdin = true; };
       socket.close();
       return;
     }
@@ -151,7 +189,5 @@ function openTerminal(worker, token) {
 }
 
 const worker = new URLSearchParams(location.search).get("worker") || "";
-let token = "";
-try { token = sessionStorage.getItem("rworker.operator") || ""; } catch { /* Storage disabled. */ }
-if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(worker)) openTerminal(worker, token);
+if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(worker)) openTerminal(worker);
 else $("terminal-status").textContent = "No worker selected.";
