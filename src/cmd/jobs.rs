@@ -290,91 +290,165 @@ pub(super) fn expand_search_terms(action: &str, args: &[String]) -> Vec<String> 
     expanded
 }
 
+/// What was wrong with an option of the form that logs all workers.
+#[derive(Debug, PartialEq)]
+enum LogsProblem {
+    /// A search option without a pattern.
+    EmptyPattern(String),
+    Unknown(String),
+}
+
+/// The arguments of `logs`, read once.
+#[derive(Debug, Default, PartialEq)]
+struct LogsArgs {
+    plain: bool,
+    cached: bool,
+    follow: bool,
+    no_events: bool,
+    quiet: bool,
+    lines: Option<String>,
+    topic: String,
+    agent: String,
+    agent_id: String,
+    filters: Vec<String>,
+    redact: bool,
+    redact_regex: Option<String>,
+    /// WORKER [JOB].
+    positional: Vec<String>,
+    /// The options as the remote `logs` takes them (without --plain,
+    /// --cached, --redact and --filter).
+    opts: Vec<String>,
+    /// The arguments without --plain and the --filter options, for the
+    /// local search of the cache.
+    for_filter: Vec<String>,
+    /// The arguments without --plain and the redact options.
+    for_redact: Vec<String>,
+    /// The first thing wrong with the options; it matters only when no
+    /// worker is given.
+    problem: Option<LogsProblem>,
+}
+
+impl LogsArgs {
+    /// `--topic=X`, `--agent=X` and `--agent-id=X` as (flag, value).
+    fn search_flag(arg: &str) -> Option<(&str, &str)> {
+        arg.split_once('=')
+            .filter(|(flag, _)| matches!(*flag, "--topic" | "--agent" | "--agent-id"))
+    }
+
+    fn set_search(&mut self, flag: &str, value: &str) {
+        if value.is_empty() {
+            self.problem
+                .get_or_insert(LogsProblem::EmptyPattern(flag.to_owned()));
+        }
+        match flag {
+            "--topic" => self.topic = value.to_owned(),
+            "--agent" => self.agent = value.to_owned(),
+            _ => self.agent_id = value.to_owned(),
+        }
+    }
+
+    /// Read ARGS (search terms such as `topic:x` already expanded). A
+    /// filter or redact option without a pattern is an error.
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut i = 0;
+        while i < args.len() {
+            let a = args[i].as_str();
+            let value = args.get(i + 1);
+            let mut keep_filter = true;
+            let mut keep_redact = true;
+            let mut taken = 1;
+            match a {
+                "--plain" => {
+                    out.plain = true;
+                    keep_filter = false;
+                    keep_redact = false;
+                }
+                "--lines" | "--topic" | "--agent" | "--agent-id" => {
+                    let value = value.cloned().unwrap_or_default();
+                    out.opts.extend([a.to_owned(), value.clone()]);
+                    taken = if i + 1 < args.len() { 2 } else { 1 };
+                    if a == "--lines" {
+                        out.lines = Some(value);
+                    } else {
+                        out.set_search(a, &value);
+                    }
+                }
+                "--redact" => {
+                    out.redact = true;
+                    keep_redact = false;
+                }
+                "--redact-regex" => {
+                    let Some(pattern) = value.filter(|pattern| !pattern.is_empty()) else {
+                        return Err("--redact-regex requires a nonempty regex".into());
+                    };
+                    out.redact = true;
+                    out.redact_regex = Some(pattern.clone());
+                    keep_redact = false;
+                    taken = 2;
+                }
+                "--filter" | "--grep" | "-g" => {
+                    let Some(pattern) = value.filter(|pattern| !pattern.is_empty()) else {
+                        return Err(format!("{a} requires a nonempty regex"));
+                    };
+                    out.filters.push(pattern.clone());
+                    keep_filter = false;
+                    taken = 2;
+                }
+                "--cached" => out.cached = true,
+                _ if a.starts_with('-') => {
+                    out.opts.push(a.to_owned());
+                    match a {
+                        "--follow" | "-f" => out.follow = true,
+                        "--no-events" => out.no_events = true,
+                        "--quiet" | "-q" => out.quiet = true,
+                        _ => {
+                            if let Some((flag, value)) = Self::search_flag(a) {
+                                out.set_search(flag, value);
+                            } else {
+                                out.problem
+                                    .get_or_insert(LogsProblem::Unknown(a.to_owned()));
+                            }
+                        }
+                    }
+                }
+                _ => out.positional.push(a.to_owned()),
+            }
+            let consumed = &args[i..i + taken];
+            if keep_filter {
+                out.for_filter.extend_from_slice(consumed);
+            }
+            if keep_redact {
+                out.for_redact.extend_from_slice(consumed);
+            }
+            i += taken;
+        }
+        Ok(out)
+    }
+}
+
 pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
     let expanded = expand_search_terms("logs", args);
-    let args = expanded.as_slice();
+    let parsed = LogsArgs::parse(&expanded).map_err(|message| {
+        ctx.err(&message);
+        Fail(2)
+    })?;
     // Following in a terminal, the TUI shows the same log without chrome and
     // lets the user switch views; --plain (and any pipe or --json) keeps the
     // stream. Snapshots print and exit as always.
-    let plain = args.iter().any(|arg| arg == "--plain");
-    let follow = args.iter().any(|arg| arg == "-f" || arg == "--follow")
-        && !args.iter().any(|arg| arg == "--cached");
-    if follow && !plain && !ctx.json.get() && crate::tui::logs_interactive() {
-        return crate::tui::cmd_logs(ctx, args);
+    let cached = parsed.cached;
+    let follow = parsed.follow && !cached;
+    if follow && !parsed.plain && !ctx.json.get() && crate::tui::logs_interactive() {
+        return crate::tui::cmd_logs(ctx, &expanded);
     }
-    let args: Vec<String> = args
-        .iter()
-        .filter(|arg| *arg != "--plain")
-        .cloned()
-        .collect();
-    let args = args.as_slice();
-    let cached = args.iter().any(|arg| arg == "--cached");
-    let mut redact = false;
-    let mut redact_regex = None;
-    let mut redact_args = Vec::new();
-    let mut filters = Vec::new();
-    let mut filter_args = Vec::new();
-    let mut positional: Vec<String> = Vec::new();
-    let mut opts: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        match a.as_str() {
-            "--lines" | "--topic" | "--agent" | "--agent-id" => {
-                opts.push(a.clone());
-                opts.push(args.get(i + 1).cloned().unwrap_or_default());
-                i += if i + 1 < args.len() { 2 } else { 1 };
-            }
-            "--redact" => {
-                redact = true;
-                redact_args.push(i);
-                i += 1;
-            }
-            "--redact-regex" => {
-                let Some(pattern) = args.get(i + 1).filter(|pattern| !pattern.is_empty()) else {
-                    ctx.err("--redact-regex requires a nonempty regex");
-                    return Err(Fail(2));
-                };
-                redact = true;
-                redact_regex = Some(pattern.as_str());
-                redact_args.extend([i, i + 1]);
-                i += 2;
-            }
-            "--filter" | "--grep" | "-g" => {
-                let Some(pattern) = args.get(i + 1).filter(|pattern| !pattern.is_empty()) else {
-                    ctx.err(&format!("{a} requires a nonempty regex"));
-                    return Err(Fail(2));
-                };
-                filters.push(pattern.clone());
-                filter_args.extend([i, i + 1]);
-                i += 2;
-            }
-            "--cached" => i += 1,
-            s if s.starts_with('-') => {
-                opts.push(a.clone());
-                i += 1;
-            }
-            _ => {
-                positional.push(a.clone());
-                i += 1;
-            }
-        }
+    let (positional, opts) = (&parsed.positional, &parsed.opts);
+    if !parsed.filters.is_empty() {
+        let rest: Vec<_> = parsed.for_filter.iter().collect();
+        return super::log_cache::grep(ctx, &rest, &parsed.filters);
     }
-    if !filters.is_empty() {
-        let rest: Vec<_> = args
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (!filter_args.contains(&index)).then_some(value))
-            .collect();
-        return super::log_cache::grep(ctx, &rest, &filters);
-    }
-    if redact {
-        let unfiltered: Vec<_> = args
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (!redact_args.contains(&index)).then_some(value))
-            .collect();
-        return super::log_cache::redact(ctx, &unfiltered, redact_regex);
+    if parsed.redact {
+        let unfiltered: Vec<_> = parsed.for_redact.iter().collect();
+        return super::log_cache::redact(ctx, &unfiltered, parsed.redact_regex.as_deref());
     }
     // Options may come before or after WORKER [JOB]: `logs -f WORKER` too.
     let cache_lines = match opts.as_slice() {
@@ -411,7 +485,7 @@ pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
     if !positional.is_empty() {
         let mut all = vec!["logs".to_string(), positional[0].clone()];
         all.extend(positional[1..].iter().cloned());
-        all.extend(opts);
+        all.extend(opts.iter().cloned());
         if let Some(lines) = cache_lines.filter(|_| !prefer_cache) {
             let read = || read_cache(lines);
             match ctx.muted(|| jobs_command(ctx, &all)) {
@@ -443,85 +517,40 @@ pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
         }
         return jobs_remote(ctx, &all);
     }
-    let mut lines = "200".to_string();
-    let (mut follow, mut no_events, mut quiet) = (false, false, false);
-    let (mut topic, mut agent) = (String::new(), String::new());
-    let mut i = 0;
-    let need = |flag: &str, v: &str| -> R<String> {
-        if v.is_empty() {
+    match &parsed.problem {
+        Some(LogsProblem::EmptyPattern(flag)) => {
             ctx.err(&format!("{flag} requires a regex pattern"));
-            Err(Fail(2))
-        } else {
-            Ok(v.to_string())
+            return Err(Fail(2));
         }
-    };
-    while i < opts.len() && !opts[i].is_empty() {
-        let a = opts[i].as_str();
-        let next = opts.get(i + 1).cloned().unwrap_or_default();
-        match a {
-            "--lines" => {
-                lines = next;
-                i += 2;
-            }
-            "--follow" | "-f" => {
-                follow = true;
-                i += 1;
-            }
-            "--no-events" => {
-                no_events = true;
-                i += 1;
-            }
-            "--quiet" | "-q" => {
-                quiet = true;
-                i += 1;
-            }
-            "--topic" | "--agent" | "--agent-id" => {
-                let v = need(a, &next)?;
-                match a {
-                    "--topic" => topic = v,
-                    "--agent" => agent = v,
-                    _ => *ctx.filter_agent_id.borrow_mut() = v,
-                }
-                i += 2;
-            }
-            _ if a.starts_with("--topic=")
-                || a.starts_with("--agent=")
-                || a.starts_with("--agent-id=") =>
-            {
-                let (flag, v) = a.split_once('=').unwrap_or((a, ""));
-                let v = need(flag, v)?;
-                match flag {
-                    "--topic" => topic = v,
-                    "--agent" => agent = v,
-                    _ => *ctx.filter_agent_id.borrow_mut() = v,
-                }
-                i += 1;
-            }
-            _ => {
-                ctx.err(&format!("Unknown logs option: {a}"));
-                crate::help::show(ctx, "logs");
-                return Err(Fail(2));
-            }
+        Some(LogsProblem::Unknown(option)) => {
+            ctx.err(&format!("Unknown logs option: {option}"));
+            crate::help::show(ctx, "logs");
+            return Err(Fail(2));
         }
+        None => {}
     }
+    let lines = parsed.lines.as_deref().unwrap_or("200");
     if lines.is_empty() || !lines.bytes().all(|b| b.is_ascii_digit()) {
         ctx.err("invalid line count");
         return Err(Fail(2));
     }
+    let (topic, agent) = (parsed.topic.as_str(), parsed.agent.as_str());
+    if !parsed.agent_id.is_empty() {
+        *ctx.filter_agent_id.borrow_mut() = parsed.agent_id.clone();
+    }
     if !topic.is_empty() {
-        super::ls::validate_regex(ctx, "--topic", &topic)?;
+        super::ls::validate_regex(ctx, "--topic", topic)?;
     }
     if !agent.is_empty() {
-        super::ls::validate_regex(ctx, "--agent", &agent)?;
+        super::ls::validate_regex(ctx, "--agent", agent)?;
     }
-    let id = ctx.filter_agent_id.borrow().clone();
-    if !id.is_empty() {
-        super::ls::validate_regex(ctx, "--agent-id", &id)?;
+    if !parsed.agent_id.is_empty() {
+        super::ls::validate_regex(ctx, "--agent-id", &parsed.agent_id)?;
     }
-    if follow {
-        logs_all_follow(ctx, &lines, no_events, quiet, &topic, &agent)
+    if parsed.follow {
+        logs_all_follow(ctx, lines, parsed.no_events, parsed.quiet, topic, agent)
     } else {
-        logs_all(ctx, &lines, &topic, &agent)
+        logs_all(ctx, lines, topic, agent)
     }
 }
 
@@ -1501,6 +1530,157 @@ pub fn cmd_ps(ctx: &Ctx, args: &[String]) -> R {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn logs(args: &[&str]) -> LogsArgs {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        LogsArgs::parse(&expand_search_terms("logs", &args)).expect("parses")
+    }
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn logs_of_one_worker_keep_their_options_for_the_remote() {
+        let args = logs(&["-f", "adhoc-1", "job-2", "--lines", "50", "--no-events"]);
+        assert_eq!(args.positional, words(&["adhoc-1", "job-2"]));
+        assert_eq!(args.opts, words(&["-f", "--lines", "50", "--no-events"]));
+        assert!(args.follow && args.no_events && !args.quiet && !args.cached);
+        assert_eq!(args.lines.as_deref(), Some("50"));
+        assert!(args.problem.is_none());
+    }
+
+    #[test]
+    fn logs_options_may_come_before_or_after_the_worker() {
+        assert_eq!(
+            logs(&["adhoc-1", "--follow"]).opts,
+            logs(&["--follow", "adhoc-1"]).opts
+        );
+        assert!(logs(&["--quiet", "-q"]).quiet);
+    }
+
+    #[test]
+    fn logs_plain_and_cached_stay_out_of_the_remote_options() {
+        let args = logs(&["--plain", "--cached", "adhoc-1", "--lines", "5"]);
+        assert!(args.plain && args.cached);
+        assert_eq!(args.opts, words(&["--lines", "5"]));
+        assert_eq!(args.positional, words(&["adhoc-1"]));
+        // The local search sees everything but --plain.
+        assert_eq!(
+            args.for_filter,
+            words(&["--cached", "adhoc-1", "--lines", "5"])
+        );
+    }
+
+    #[test]
+    fn logs_search_terms_become_options() {
+        let args = logs(&["topic:build", "agent:claude", "agent-id:abc"]);
+        assert_eq!(
+            (
+                args.topic.as_str(),
+                args.agent.as_str(),
+                args.agent_id.as_str()
+            ),
+            ("build", "claude", "abc")
+        );
+        assert_eq!(
+            args.opts,
+            words(&["--topic", "build", "--agent", "claude", "--agent-id", "abc"])
+        );
+        assert!(args.positional.is_empty());
+
+        let args = logs(&["--topic=a.*b", "--agent=x"]);
+        assert_eq!((args.topic.as_str(), args.agent.as_str()), ("a.*b", "x"));
+        assert!(args.problem.is_none());
+
+        // A value that looks like a search term stays a value.
+        assert_eq!(
+            logs(&["--lines", "topic:x"]).lines.as_deref(),
+            Some("topic:x")
+        );
+    }
+
+    #[test]
+    fn logs_the_last_value_of_a_repeated_option_wins() {
+        let args = logs(&[
+            "--topic", "a", "--topic", "b", "--lines", "1", "--lines", "2",
+        ]);
+        assert_eq!(args.topic, "b");
+        assert_eq!(args.lines.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn logs_filters_are_taken_out_of_the_local_search_arguments() {
+        let args = logs(&["-g", "error", "adhoc-1", "--filter", "warn", "--grep", "x"]);
+        assert_eq!(args.filters, words(&["error", "warn", "x"]));
+        assert_eq!(args.for_filter, words(&["adhoc-1"]));
+        assert_eq!(
+            args.for_redact,
+            words(&["-g", "error", "adhoc-1", "--filter", "warn", "--grep", "x"])
+        );
+        assert_eq!(args.positional, words(&["adhoc-1"]));
+    }
+
+    #[test]
+    fn logs_redact_options_are_taken_out_of_the_redact_arguments() {
+        let args = logs(&["adhoc-1", "--redact", "--lines", "9"]);
+        assert!(args.redact && args.redact_regex.is_none());
+        assert_eq!(args.for_redact, words(&["adhoc-1", "--lines", "9"]));
+        assert_eq!(
+            args.for_filter,
+            words(&["adhoc-1", "--redact", "--lines", "9"])
+        );
+
+        let args = logs(&["--redact-regex", "s[0-9]+", "adhoc-1"]);
+        assert!(args.redact);
+        assert_eq!(args.redact_regex.as_deref(), Some("s[0-9]+"));
+        assert_eq!(args.for_redact, words(&["adhoc-1"]));
+    }
+
+    #[test]
+    fn logs_patterns_must_not_be_empty() {
+        let parse = |args: &[&str]| LogsArgs::parse(&words(args));
+        assert_eq!(
+            parse(&["--filter"]).unwrap_err(),
+            "--filter requires a nonempty regex"
+        );
+        assert_eq!(
+            parse(&["-g", ""]).unwrap_err(),
+            "-g requires a nonempty regex"
+        );
+        assert_eq!(
+            parse(&["--redact-regex"]).unwrap_err(),
+            "--redact-regex requires a nonempty regex"
+        );
+        assert_eq!(
+            parse(&["--grep", "x", "--redact-regex", ""]).unwrap_err(),
+            "--redact-regex requires a nonempty regex"
+        );
+    }
+
+    #[test]
+    fn logs_of_all_workers_report_the_first_problem() {
+        assert_eq!(
+            logs(&["--bogus", "--topic", ""]).problem,
+            Some(LogsProblem::Unknown("--bogus".into()))
+        );
+        assert_eq!(
+            logs(&["--topic", ""]).problem,
+            Some(LogsProblem::EmptyPattern("--topic".into()))
+        );
+        assert_eq!(
+            logs(&["--agent="]).problem,
+            Some(LogsProblem::EmptyPattern("--agent".into()))
+        );
+        assert_eq!(
+            logs(&["--lines=5"]).problem,
+            Some(LogsProblem::Unknown("--lines=5".into()))
+        );
+        // A missing value is an empty one.
+        let args = logs(&["--lines"]);
+        assert_eq!(args.lines.as_deref(), Some(""));
+        assert_eq!(args.opts, words(&["--lines", ""]));
+    }
 
     #[test]
     fn job_cache_keeps_rows_of_live_workers_that_did_not_answer() {
