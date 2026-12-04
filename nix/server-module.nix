@@ -45,6 +45,7 @@ let
     lib.concatMapStrings (key: "${key}\n") cfg.operatorKeys.publicKeys
   );
   apiSocket = "/run/rworker-inventory-api/http.sock";
+  apiUser = if cfg.web.enable && cfg.web.operator != null then cfg.web.operator else cfg.user;
   apiGroup = if cfg.api.https == null then cfg.group else "rworker-inventory-api";
   runtimeTools = [
     pkgs.coreutils
@@ -53,6 +54,105 @@ let
     pkgs.openssl
     pkgs.openstackclient
   ];
+  # Sandbox shared by every unit. A unit lists what else it writes in
+  # `readWritePaths`; the state, cache and runtime directories it declares
+  # itself are writable anyway. ProtectHome=read-only keeps /home readable,
+  # so the SSH identity files below it (`web.identityFile`,
+  # `logCache.identityFile`) still open, while the operator's rworker state
+  # (known hosts, snapshots, the log cache) is listed as writable per unit.
+  #
+  # Deliberately left out:
+  # - MemoryDenyWriteExecute: the OpenStack client is Python with cffi, which
+  #   maps writable and executable memory.
+  # - PrivateNetwork and IPAddressDeny: the units talk to OpenStack, the
+  #   forges, the workers and the overlays.
+  # AF_NETLINK stays allowed: glibc's getaddrinfo uses it (AI_ADDRCONFIG),
+  # and ssh, curl and Python resolve names.
+  hardeningDefaults = {
+    NoNewPrivileges = true;
+    ProtectSystem = "strict";
+    ProtectHome = "read-only";
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    ProtectClock = true;
+    ProtectHostname = true;
+    RestrictNamespaces = true;
+    LockPersonality = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    RestrictAddressFamilies = [
+      "AF_UNIX"
+      "AF_INET"
+      "AF_INET6"
+      "AF_NETLINK"
+    ];
+    SystemCallFilter = [ "@system-service" ];
+    SystemCallArchitectures = "native";
+    CapabilityBoundingSet = "";
+    UMask = "0027";
+  };
+  # The rworker state of an account (known hosts, snapshots, the log cache)
+  # lives in `$XDG_STATE_HOME/rworker`, by default below the account's home.
+  homeState = user: "${config.users.users.${user}.home or "/var/empty"}/.local/state";
+  # A sandboxed unit can only write a directory that exists when it starts
+  # (ReadWritePaths), so the accounts' state directories are created up front.
+  # Existing ones keep their mode.
+  stateUsers = lib.unique (
+    [
+      cfg.user
+      apiUser
+    ]
+    ++ lib.optional (cfg.logCache.operator != null) cfg.logCache.operator
+  );
+  homeStateRules =
+    user:
+    let
+      account = config.users.users.${user} or null;
+      home = account.home or "/var/empty";
+      group = if account != null && account.group != "" then account.group else "-";
+    in
+    lib.optionals
+      (
+        account != null
+        && !(builtins.elem home [
+          "/var/empty"
+          "/nonexistent"
+        ])
+      )
+      (
+        map (directory: "d ${directory} - ${user} ${group} -") [
+          "${home}/.local"
+          "${home}/.local/state"
+          "${home}/.local/state/rworker"
+        ]
+      );
+  # `name` names the unit's cache directory: the OpenStack client keeps a
+  # cache below `$XDG_CACHE_HOME`, which would otherwise be a read-only home.
+  hardened =
+    {
+      name,
+      readWritePaths ? [ ],
+      cache ? true,
+      home ? "read-only",
+    }:
+    lib.optionalAttrs cfg.hardening.enable (
+      hardeningDefaults
+      // {
+        ProtectHome = home;
+        # The dash skips a path that does not exist (yet).
+        ReadWritePaths = map (path: "-${path}") (readWritePaths ++ cfg.hardening.readWritePaths);
+      }
+      // lib.optionalAttrs cache {
+        CacheDirectory = name;
+        CacheDirectoryMode = "0700";
+      }
+    );
+  cacheEnvironment =
+    name: lib.optionalAttrs cfg.hardening.enable { XDG_CACHE_HOME = "/var/cache/${name}"; };
   # Secrets must stay out of the world-readable Nix store.
   notInStore = path: !lib.hasPrefix builtins.storeDir path;
   command = args: utils.escapeSystemdExecArgs ([ (lib.getExe cfg.package) ] ++ args);
@@ -103,13 +203,21 @@ let
       (if cfg.builderGateway.clientNamesFile == null then "-" else cfg.builderGateway.clientNamesFile)
     ];
   builderLogLimits = "${toString cfg.logCache.retentionDays}:${toString cfg.logCache.maxMiB}:${toString cfg.logCache.maxJobMiB}";
-  builderService = {
-    User = cfg.user;
-    Group = cfg.group;
-    StateDirectory = "rworker-builder-gateway";
-    StateDirectoryMode = "0700";
-    UMask = "0077";
-  };
+  builderService =
+    hardened {
+      name = "rworker-builder";
+      readWritePaths = [
+        inventoryDirectory
+        eventDirectory
+      ];
+    }
+    // {
+      User = cfg.user;
+      Group = cfg.group;
+      StateDirectory = "rworker-builder-gateway";
+      StateDirectoryMode = "0700";
+      UMask = "0077";
+    };
   client = pkgs.symlinkJoin {
     name = "rworker-local-client";
     paths = [ cfg.package ];
@@ -502,6 +610,31 @@ in
         single existing pool.
       '';
     };
+    hardening = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Sandbox every unit of the module (read-only system and home,
+          private /tmp and /dev, no capabilities, restricted system calls and
+          address families). Disable it to rule the sandbox out when a unit
+          fails to write a path.
+        '';
+      };
+      readWritePaths = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "/var/lib/rworker" ];
+        description = ''
+          Further paths every unit may write. List the `stateDir` of the
+          settings files (the known-hosts files and the creation lock) and of
+          every autoscaler's settings, and any other path they name that the
+          services write to. The module already covers the inventory, event,
+          lease, builder and log directories and the operator's rworker state
+          below its home.
+        '';
+      };
+    };
     package = lib.mkOption {
       type = lib.types.package;
       description = "The rworker package providing both client and server.";
@@ -640,7 +773,8 @@ in
       environment.systemPackages = [ client ];
       systemd.tmpfiles.rules = [
         "d ${eventDirectory} 2770 ${cfg.user} ${cfg.group} -"
-      ];
+      ]
+      ++ lib.optionals cfg.hardening.enable (lib.concatMap homeStateRules stateUsers);
       systemd = {
         sockets.rworker-control = {
           wantedBy = [ "sockets.target" ];
@@ -659,23 +793,31 @@ in
             wants = [ "network-online.target" ];
             after = [ "network-online.target" ];
             path = runtimeTools;
-            environment = eventEnvironment // {
-              RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
-            };
-            serviceConfig = {
-              User = cfg.user;
-              Group = cfg.group;
-              RuntimeDirectory = "rworker-inventory";
-              RuntimeDirectoryMode = "0750";
-              UMask = "0027";
-              Restart = "on-failure";
-              RestartSec = "2s";
-              ExecStart = command [
-                "server"
-                cfg.settingsFile
-                "refresh-inventory"
-              ];
-            };
+            environment =
+              eventEnvironment
+              // cacheEnvironment "rworker-inventory"
+              // {
+                RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
+              };
+            serviceConfig =
+              hardened {
+                name = "rworker-inventory";
+                readWritePaths = [ eventDirectory ];
+              }
+              // {
+                User = cfg.user;
+                Group = cfg.group;
+                RuntimeDirectory = "rworker-inventory";
+                RuntimeDirectoryMode = "0750";
+                UMask = "0027";
+                Restart = "on-failure";
+                RestartSec = "2s";
+                ExecStart = command [
+                  "server"
+                  cfg.settingsFile
+                  "refresh-inventory"
+                ];
+              };
           };
           rworker-inventory-api = {
             description = "rworker inventory HTTP API";
@@ -686,52 +828,63 @@ in
               pkgs.coreutils
               pkgs.openssh
             ];
-            environment = controlHostEnvironment // {
-              RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
-            }
-            // lib.optionalAttrs (cfg.web.enable && webOrigin != null) {
-              RWORKER_WEB_ORIGIN = webOrigin;
-              RWORKER_WEB_TOKEN_FILE = cfg.web.tokenFile;
-              RWORKER_EVENT_DIRECTORY = eventDirectory;
-              RWORKER_CONTROL_SOCKET = socket;
-            }
-            // lib.optionalAttrs (cfg.web.enable && cfg.web.proxyUser != null) {
-              RWORKER_WEB_PROXY_USER = cfg.web.proxyUser;
-            }
-            // lib.optionalAttrs (cfg.web.enable && cfg.web.signOutUrl != null) {
-              RWORKER_WEB_SIGN_OUT_URL = cfg.web.signOutUrl;
-            }
-            //
-              lib.optionalAttrs
-                (cfg.web.enable && cfg.web.operator == cfg.logCache.operator && cfg.logCache.workerUser != null)
-                {
-                  RWORKER_USER = cfg.logCache.workerUser;
-                }
-            // lib.optionalAttrs (cfg.web.enable && cfg.web.identityFile != null) {
-              RWORKER_IDENTITY_FILE = cfg.web.identityFile;
-            }
-            // lib.optionalAttrs (cfg.web.enable && cfg.web.publicKeyFile != null) {
-              RWORKER_KEY = cfg.web.publicKeyFile;
-            }
-            // lib.optionalAttrs (cfg.web.enable && cfg.builderGateway.enable) {
-              RWORKER_BUILDER_ARCHIVE = "1";
-            };
-            serviceConfig = {
-              User = if cfg.web.enable && cfg.web.operator != null then cfg.web.operator else cfg.user;
-              SupplementaryGroups = lib.optional cfg.web.enable cfg.group;
-              Group = apiGroup;
-              RuntimeDirectory = "rworker-inventory-api";
-              RuntimeDirectoryMode = "0750";
-              UMask = if cfg.web.enable then "0077" else "0007";
-              Restart = "on-failure";
-              RestartSec = "5s";
-              ExecStart = command [
-                "server"
-                cfg.settingsFile
-                "inventory-api"
-                apiSocket
-              ];
-            };
+            environment =
+              controlHostEnvironment
+              // cacheEnvironment "rworker-inventory-api"
+              // {
+                RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
+              }
+              // lib.optionalAttrs (cfg.web.enable && webOrigin != null) {
+                RWORKER_WEB_ORIGIN = webOrigin;
+                RWORKER_WEB_TOKEN_FILE = cfg.web.tokenFile;
+                RWORKER_EVENT_DIRECTORY = eventDirectory;
+                RWORKER_CONTROL_SOCKET = socket;
+              }
+              // lib.optionalAttrs (cfg.web.enable && cfg.web.proxyUser != null) {
+                RWORKER_WEB_PROXY_USER = cfg.web.proxyUser;
+              }
+              // lib.optionalAttrs (cfg.web.enable && cfg.web.signOutUrl != null) {
+                RWORKER_WEB_SIGN_OUT_URL = cfg.web.signOutUrl;
+              }
+              //
+                lib.optionalAttrs
+                  (cfg.web.enable && cfg.web.operator == cfg.logCache.operator && cfg.logCache.workerUser != null)
+                  {
+                    RWORKER_USER = cfg.logCache.workerUser;
+                  }
+              // lib.optionalAttrs (cfg.web.enable && cfg.web.identityFile != null) {
+                RWORKER_IDENTITY_FILE = cfg.web.identityFile;
+              }
+              // lib.optionalAttrs (cfg.web.enable && cfg.web.publicKeyFile != null) {
+                RWORKER_KEY = cfg.web.publicKeyFile;
+              }
+              // lib.optionalAttrs (cfg.web.enable && cfg.builderGateway.enable) {
+                RWORKER_BUILDER_ARCHIVE = "1";
+              };
+            serviceConfig =
+              hardened {
+                name = "rworker-inventory-api";
+                readWritePaths = [
+                  eventDirectory
+                  (homeState apiUser)
+                ];
+              }
+              // {
+                User = apiUser;
+                SupplementaryGroups = lib.optional cfg.web.enable cfg.group;
+                Group = apiGroup;
+                RuntimeDirectory = "rworker-inventory-api";
+                RuntimeDirectoryMode = "0750";
+                UMask = if cfg.web.enable then "0077" else "0007";
+                Restart = "on-failure";
+                RestartSec = "5s";
+                ExecStart = command [
+                  "server"
+                  cfg.settingsFile
+                  "inventory-api"
+                  apiSocket
+                ];
+              };
           };
           "rworker-control@" = {
             description = "rworker control request";
@@ -739,6 +892,7 @@ in
             after = [ "rworker-inventory.service" ];
             environment =
               eventEnvironment
+              // cacheEnvironment "rworker-control"
               // {
                 RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
               }
@@ -753,18 +907,30 @@ in
                 RWORKER_BUILDER_ARCHIVE_DIRECTORY = builderState;
               };
             path = runtimeTools;
-            serviceConfig = {
-              User = cfg.user;
-              Group = cfg.group;
-              LoadCredential = lib.optional webWorkerAccess "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
-              ExecStart = command [
-                "__serve-control-socket"
-                cfg.settingsFile
-              ];
-              StandardInput = "socket";
-              StandardOutput = "socket";
-              StandardError = "journal";
-            };
+            serviceConfig =
+              hardened {
+                name = "rworker-control";
+                readWritePaths = [
+                  inventoryDirectory
+                  eventDirectory
+                  (homeState cfg.user)
+                ]
+                ++ lib.optional cfg.githubActions.enable "/var/lib/rworker-github"
+                ++ lib.optional cfg.gitlabCi.enable "/var/lib/rworker-gitlab"
+                ++ lib.optional cfg.builderGateway.enable builderState;
+              }
+              // {
+                User = cfg.user;
+                Group = cfg.group;
+                LoadCredential = lib.optional webWorkerAccess "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
+                ExecStart = command [
+                  "__serve-control-socket"
+                  cfg.settingsFile
+                ];
+                StandardInput = "socket";
+                StandardOutput = "socket";
+                StandardError = "journal";
+              };
           };
         };
       };
@@ -849,25 +1015,35 @@ in
               ${apiGroup} = {
                 description = "rworker ${provider} runner API";
                 wantedBy = [ "multi-user.target" ];
-                serviceConfig = {
-                  User = cfg.user;
-                  Group = apiGroup;
-                  SupplementaryGroups = [ cfg.group ];
-                  RuntimeDirectory = apiGroup;
-                  RuntimeDirectoryMode = "0750";
-                  StateDirectory = "rworker-${provider}";
-                  StateDirectoryMode = "0700";
-                  UMask = "0077";
-                  Restart = "on-failure";
-                  RestartSec = "5s";
-                  ExecStartPre = "${pkgs.coreutils}/bin/rm -f ${apiSocket}";
-                  ExecStart = command [
-                    "server"
-                    cfg.settingsFile
-                    "github-agent-api"
-                    apiSocket
-                  ];
-                };
+                environment = cacheEnvironment "rworker-${provider}-api";
+                serviceConfig =
+                  hardened {
+                    name = "rworker-${provider}-api";
+                    readWritePaths = [
+                      inventoryDirectory
+                      eventDirectory
+                      (homeState cfg.user)
+                    ];
+                  }
+                  // {
+                    User = cfg.user;
+                    Group = apiGroup;
+                    SupplementaryGroups = [ cfg.group ];
+                    RuntimeDirectory = apiGroup;
+                    RuntimeDirectoryMode = "0750";
+                    StateDirectory = "rworker-${provider}";
+                    StateDirectoryMode = "0700";
+                    UMask = "0077";
+                    Restart = "on-failure";
+                    RestartSec = "5s";
+                    ExecStartPre = "${pkgs.coreutils}/bin/rm -f ${apiSocket}";
+                    ExecStart = command [
+                      "server"
+                      cfg.settingsFile
+                      "github-agent-api"
+                      apiSocket
+                    ];
+                  };
               };
               "rworker-${provider}-reap" = {
                 description = "Reconcile ${provider} worker leases";
@@ -876,18 +1052,29 @@ in
                 # OnUnitInactiveSec never fires on again: retry instead (for
                 # example while the forge token is not there yet after a boot).
                 unitConfig.StartLimitIntervalSec = 0;
-                serviceConfig = {
-                  Type = "oneshot";
-                  User = cfg.user;
-                  Group = cfg.group;
-                  Restart = "on-failure";
-                  RestartSec = "1m";
-                  ExecStart = command [
-                    "server"
-                    cfg.settingsFile
-                    "${provider}-reap"
-                  ];
-                };
+                environment = cacheEnvironment "rworker-${provider}-reap";
+                serviceConfig =
+                  hardened {
+                    name = "rworker-${provider}-reap";
+                    readWritePaths = [
+                      "/var/lib/rworker-${provider}"
+                      inventoryDirectory
+                      eventDirectory
+                      (homeState cfg.user)
+                    ];
+                  }
+                  // {
+                    Type = "oneshot";
+                    User = cfg.user;
+                    Group = cfg.group;
+                    Restart = "on-failure";
+                    RestartSec = "1m";
+                    ExecStart = command [
+                      "server"
+                      cfg.settingsFile
+                      "${provider}-reap"
+                    ];
+                  };
               };
             };
             systemd.timers."rworker-${provider}-reap" = {
@@ -944,29 +1131,14 @@ in
                 pkgs.coreutils
                 pkgs.openssl
               ];
-              serviceConfig = {
+              serviceConfig = hardeningDefaults // {
                 Type = "oneshot";
                 # The App private key arrives through LoadCredential, which
                 # needs no root: run as the service account, sandboxed.
                 User = cfg.user;
                 Group = cfg.group;
-                NoNewPrivileges = true;
-                PrivateTmp = true;
-                ProtectSystem = "strict";
+                # Needs neither the homes nor a cache.
                 ProtectHome = true;
-                ProtectKernelTunables = true;
-                ProtectKernelModules = true;
-                ProtectControlGroups = true;
-                RestrictAddressFamilies = [
-                  "AF_INET"
-                  "AF_INET6"
-                  "AF_UNIX"
-                ];
-                RestrictNamespaces = true;
-                LockPersonality = true;
-                CapabilityBoundingSet = "";
-                SystemCallArchitectures = "native";
-                SystemCallFilter = [ "@system-service" ];
                 ExecStart = refreshScript;
                 LoadCredential = [
                   "app-id:${app.idFile}"
@@ -1052,7 +1224,7 @@ in
         services = {
           "rworker-builder@" = {
             description = "On-demand rworker Nix daemon connection";
-            environment = {
+            environment = cacheEnvironment "rworker-builder" // {
               RWORKER_BUILDER_LOG_LIMITS = builderLogLimits;
               RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
               RWORKER_EVENT_DIRECTORY = eventDirectory;
@@ -1067,7 +1239,7 @@ in
           };
           rworker-builder-reap = {
             description = "Delete the idle rworker builder lease";
-            environment = {
+            environment = cacheEnvironment "rworker-builder" // {
               RWORKER_BUILDER_LOG_LIMITS = builderLogLimits;
               RWORKER_INVENTORY_DIRECTORY = inventoryDirectory;
               # Deletions note their reason for the worker-deleted event.
@@ -1194,18 +1366,24 @@ in
             pkgs.openssh
           ];
           environment = logReaderEnvironment;
-          serviceConfig = {
-            Type = "oneshot";
-            User = cfg.logCache.operator;
-            UMask = "0077";
-            TimeoutStartSec = "5min";
-            ExecStart = command [
-              "__collect-logs"
-              (toString cfg.logCache.retentionDays)
-              (toString cfg.logCache.maxMiB)
-              (toString cfg.logCache.maxJobMiB)
-            ];
-          };
+          serviceConfig =
+            hardened {
+              name = "rworker-log-cache";
+              readWritePaths = [ (homeState cfg.logCache.operator) ];
+              cache = false;
+            }
+            // {
+              Type = "oneshot";
+              User = cfg.logCache.operator;
+              UMask = "0077";
+              TimeoutStartSec = "5min";
+              ExecStart = command [
+                "__collect-logs"
+                (toString cfg.logCache.retentionDays)
+                (toString cfg.logCache.maxMiB)
+                (toString cfg.logCache.maxJobMiB)
+              ];
+            };
         };
         services.rworker-job-events = {
           description = "Observe registered rworker job lifecycle events";
@@ -1231,16 +1409,22 @@ in
               RWORKER_POOL_IDENTITY = cfg.web.identityFile;
               RWORKER_WEB_WORKER_OWNER = cfg.web.operator;
             };
-          serviceConfig = {
-            User = cfg.logCache.operator;
-            SupplementaryGroups = [ cfg.group ];
-            StateDirectory = "rworker-job-events";
-            StateDirectoryMode = "0700";
-            UMask = "0077";
-            Restart = "on-failure";
-            RestartSec = "5s";
-            ExecStart = command [ "__collect-job-events" ];
-          };
+          serviceConfig =
+            hardened {
+              name = "rworker-job-events";
+              readWritePaths = [ eventDirectory ];
+              cache = false;
+            }
+            // {
+              User = cfg.logCache.operator;
+              SupplementaryGroups = [ cfg.group ];
+              StateDirectory = "rworker-job-events";
+              StateDirectoryMode = "0700";
+              UMask = "0077";
+              Restart = "on-failure";
+              RestartSec = "5s";
+              ExecStart = command [ "__collect-job-events" ];
+            };
         };
         timers.rworker-log-cache = {
           wantedBy = [ "timers.target" ];
@@ -1257,17 +1441,26 @@ in
         description = "Reap expired rworker instances";
         path = runtimeTools;
         # Deletions note their reason for the worker-deleted event.
-        environment = eventEnvironment;
-        serviceConfig = {
-          Type = "oneshot";
-          User = cfg.user;
-          Group = cfg.group;
-          ExecStart = command [
-            "server"
-            cfg.settingsFile
-            "reap"
-          ];
-        };
+        environment = eventEnvironment // cacheEnvironment "rworker-reaper";
+        serviceConfig =
+          hardened {
+            name = "rworker-reaper";
+            readWritePaths = [
+              inventoryDirectory
+              eventDirectory
+              (homeState cfg.user)
+            ];
+          }
+          // {
+            Type = "oneshot";
+            User = cfg.user;
+            Group = cfg.group;
+            ExecStart = command [
+              "server"
+              cfg.settingsFile
+              "reap"
+            ];
+          };
       };
       systemd.timers.rworker-reaper = {
         wantedBy = [ "timers.target" ];
@@ -1284,20 +1477,26 @@ in
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];
         path = runtimeTools ++ [ pkgs.postgresql ];
-        serviceConfig = {
-          User = cfg.autoscaler.user;
-          Group = cfg.autoscaler.group;
-          LoadCredential = lib.optional (
-            webWorkerAccess && cfg.autoscaler.webConsoleAccess
-          ) "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
-          ExecStart = command [
-            "server"
-            cfg.autoscaler.settingsFile
-            "autoscale"
-          ];
-          Restart = "on-failure";
-          RestartSec = "5s";
-        };
+        environment = cacheEnvironment cfg.autoscaler.unitName;
+        serviceConfig =
+          hardened {
+            name = cfg.autoscaler.unitName;
+            readWritePaths = [ (homeState cfg.autoscaler.user) ];
+          }
+          // {
+            User = cfg.autoscaler.user;
+            Group = cfg.autoscaler.group;
+            LoadCredential = lib.optional (
+              webWorkerAccess && cfg.autoscaler.webConsoleAccess
+            ) "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
+            ExecStart = command [
+              "server"
+              cfg.autoscaler.settingsFile
+              "autoscale"
+            ];
+            Restart = "on-failure";
+            RestartSec = "5s";
+          };
       };
     })
     (lib.mkIf (cfg.autoscalers != { }) {
@@ -1309,20 +1508,26 @@ in
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
           path = runtimeTools ++ [ pkgs.postgresql ];
-          serviceConfig = {
-            User = autoscaler.user;
-            Group = autoscaler.group;
-            LoadCredential = lib.optional (
-              webWorkerAccess && autoscaler.webConsoleAccess
-            ) "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
-            ExecStart = command [
-              "server"
-              autoscaler.settingsFile
-              "autoscale"
-            ];
-            Restart = "on-failure";
-            RestartSec = "5s";
-          };
+          environment = cacheEnvironment unitName;
+          serviceConfig =
+            hardened {
+              name = unitName;
+              readWritePaths = [ (homeState autoscaler.user) ];
+            }
+            // {
+              User = autoscaler.user;
+              Group = autoscaler.group;
+              LoadCredential = lib.optional (
+                webWorkerAccess && autoscaler.webConsoleAccess
+              ) "rworker-web-worker-public-key:${cfg.web.publicKeyFile}";
+              ExecStart = command [
+                "server"
+                autoscaler.settingsFile
+                "autoscale"
+              ];
+              Restart = "on-failure";
+              RestartSec = "5s";
+            };
         }
       ) cfg.autoscalers;
     })

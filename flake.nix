@@ -48,6 +48,14 @@
           # The package build runs the unit tests.
           checks = {
             inherit rworker server-module;
+            # Boots the sandboxed controller and worker units in VMs (needs
+            # the nixos-test system feature; runs without KVM, slowly).
+            server-module-vm = import ./nix/server-module-vm-test.nix {
+              inherit pkgs;
+              serverModule = self.nixosModules.default;
+              workerAccountModule = ./nix/worker/account.nix;
+              workerControlModule = self.nixosModules.workerControl;
+            };
             inventory-cache =
               pkgs.runCommand "rworker-inventory-cache-test"
                 {
@@ -174,6 +182,11 @@
                   "rworker-tailscale-up"
                 ];
               in
+              assert worker.config.systemd.services.rworker-bootstrap.serviceConfig.ProtectSystem == "strict";
+              assert worker.config.systemd.services.rworker-bootstrap.serviceConfig.NoNewPrivileges;
+              assert worker.config.systemd.services.rworker-netbird-up.serviceConfig.NoNewPrivileges;
+              assert worker.config.systemd.services.rworker-tailscale-up.serviceConfig.NoNewPrivileges;
+              assert worker.config.systemd.services.rworker-announce-host-key.serviceConfig.NoNewPrivileges;
               pkgs.runCommand "rworker-worker-control-check" { } ''
                 ${pkgs.lib.concatMapStringsSep "\n" (unit: "test -e ${unit}") units}
                 touch $out

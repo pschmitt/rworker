@@ -86,11 +86,43 @@ let
     '';
   };
 
+  # Sandbox of the units below. They run as root, but only talk to the
+  # metadata service and to local daemons, and write below /run.
+  # Left out on purpose: MemoryDenyWriteExecute (the NetBird and Tailscale
+  # clients are Go programs run through wrappers) and any user switch.
+  hardening = {
+    NoNewPrivileges = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    ProtectClock = true;
+    RestrictNamespaces = true;
+    LockPersonality = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    # D-Bus and the daemons' sockets; the metadata service over IP; netlink
+    # for name resolution.
+    RestrictAddressFamilies = [
+      "AF_UNIX"
+      "AF_INET"
+      "AF_INET6"
+      "AF_NETLINK"
+    ];
+    SystemCallFilter = [ "@system-service" ];
+    SystemCallArchitectures = "native";
+    CapabilityBoundingSet = "";
+  };
+
   # A oneshot that reads the metadata service; failures show in the serial
   # console log (`openstack console log show`).
   metadataUnit = {
     wantedBy = [ "multi-user.target" ];
-    serviceConfig = {
+    serviceConfig = hardening // {
       Type = "oneshot";
       RemainAfterExit = true;
       StandardError = "journal+console";
@@ -170,6 +202,9 @@ in
           wants = [ "network-online.target" ];
           serviceConfig = {
             ExecStart = lib.getExe bootstrap;
+            # It creates /run/rworker and /run/ssh-authorized-keys, which
+            # ProtectSystem=strict makes read-only otherwise.
+            ReadWritePaths = [ "/run" ];
             RuntimeDirectory = "rworker-bootstrap";
             # A metadata service that does not answer must not hold up the boot.
             TimeoutStartSec = "5min";
@@ -183,10 +218,12 @@ in
           wantedBy = [ "multi-user.target" ];
           after = [ "sshd.service" ];
           wants = [ "sshd.service" ];
-          serviceConfig = {
+          serviceConfig = hardening // {
             Type = "oneshot";
             StandardOutput = "tty";
             TTYPath = "/dev/ttyS0";
+            # The serial console is a device node, which a private /dev lacks.
+            PrivateDevices = false;
           };
           path = [ pkgs.coreutils ];
           script = ''
@@ -234,6 +271,9 @@ in
         ];
         serviceConfig = {
           ExecStart = lib.getExe netbirdUp;
+          # The client's daemon socket belongs to the daemon's account and
+          # group, which root reaches only with CAP_DAC_OVERRIDE.
+          CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
           RuntimeDirectory = "rworker-netbird";
           TimeoutStartSec = "5min";
         };

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The controller's systemd units now run sandboxed (no privileges or capabilities, read-only system and home, private `/tmp` and `/dev`, restricted system calls), as do the worker image's boot units. List the `stateDir` of your settings files in the new `services.rworker.hardening.readWritePaths`; `hardening.enable = false` switches the sandbox off. A VM check boots the units and compares their `systemd-analyze security` scores.
+
 - The web console follows the controller over one WebSocket of typed messages (inventory, jobs, events, worker creations, heartbeat) instead of several timers and a polling fallback. When the connection drops or comes back it shows "Reconnecting…" and catches up with the ETagged endpoints; an idle console makes no requests. Its sign-in, 60-second watchdog and reconnect backoff are unchanged.
 
 - Creating a worker in the web console no longer holds one request open for up to 15 minutes: the console gets an answer at once and follows the creation, which keeps running on the controller if the page is reloaded or a proxy drops the connection, and shows the error if it fails. At most four workers are created at once. A creation that overruns 15 minutes is asked to stop with SIGTERM and killed only a minute later.

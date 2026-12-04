@@ -83,6 +83,22 @@ services.rworker.autoscalers.circus-autoscaler = {
 };
 ```
 
+## `hardening`
+
+Every unit of the module runs sandboxed: no new privileges, no capabilities,
+read-only system and home (the SSH identity files below `/home` stay readable),
+private `/tmp` and `/dev`, `@system-service` system calls, IP, Unix and netlink
+sockets only. Each unit may write its own state, cache and runtime directories
+and the paths it needs: the inventory directory, the event directory, the lease
+and builder state, and the operator's `~/.local/state`. The units that call the
+OpenStack client get a cache directory below `/var/cache` (`XDG_CACHE_HOME`).
+`MemoryDenyWriteExecute` is not set: the OpenStack client is Python with cffi.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `hardening.enable` | `true` | Apply the sandbox; turn it off to rule it out when a unit cannot write a path |
+| `hardening.readWritePaths` | `[ ]` | Further writable paths for every unit. List the `stateDir` of the settings files (known-hosts files, the creation lock) and of every autoscaler |
+
 ## `logCache`
 
 Collects the job logs of the operator's registered workers into a size and age

@@ -181,6 +181,45 @@ assert
       services.rworker.user = "ghost";
     })
   ) == 1;
+# Every unit of the module is sandboxed, and the units that run the OpenStack
+# client have a writable cache directory.
+assert builtins.all
+  (
+    unit:
+    let
+      serviceConfig = services.${unit}.serviceConfig;
+    in
+    serviceConfig.NoNewPrivileges
+    && serviceConfig.ProtectSystem == "strict"
+    && serviceConfig.CapabilityBoundingSet == ""
+    && serviceConfig.SystemCallFilter == [ "@system-service" ]
+    && serviceConfig.PrivateTmp
+    && !(serviceConfig ? MemoryDenyWriteExecute)
+  )
+  [
+    "rworker-inventory"
+    "rworker-inventory-api"
+    "rworker-control@"
+    "rworker-reaper"
+    "rworker-log-cache"
+    "rworker-job-events"
+    "rworker-builder@"
+    "rworker-builder-reap"
+    "rworker-github-api"
+    "rworker-github-reap"
+    "rworker-gitlab-api"
+    "rworker-gitlab-reap"
+    "rworker-github-token"
+    "nixbot-autoscaler"
+  ];
+assert services."rworker-control@".serviceConfig.CacheDirectory == "rworker-control";
+assert services."rworker-control@".environment.XDG_CACHE_HOME == "/var/cache/rworker-control";
+assert services.nixbot-autoscaler.environment.XDG_CACHE_HOME == "/var/cache/nixbot-autoscaler";
+assert builtins.elem "-/run/rworker-inventory"
+  services."rworker-control@".serviceConfig.ReadWritePaths;
+assert builtins.elem "-/var/lib/rworker-events"
+  services."rworker-job-events".serviceConfig.ReadWritePaths;
+assert services.rworker-inventory-api.serviceConfig.ProtectHome == "read-only";
 assert pkgs.lib.hasInfix "zone=rworker_github_agent:1m" config.services.nginx.appendHttpConfig;
 assert pkgs.lib.hasInfix "zone=rworker_gitlab_agent:1m" config.services.nginx.appendHttpConfig;
 assert pkgs.lib.hasInfix "limit_req zone=rworker_github_agent"
