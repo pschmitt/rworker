@@ -222,7 +222,7 @@ pub(super) fn run(
             let mut creator = metadata::creator_metadata(&pairs)?;
             let topic = match creator.remove("topic") {
                 Some(Value::String(topic)) => topic,
-                _ => topic.clone(),
+                _ => metadata::clean(topic),
             };
             if !forge.profiles().iter().any(|entry| entry.runner == profile) {
                 return Err("Unknown worker runner profile".into());

@@ -101,3 +101,13 @@ pub(super) fn claim(
         response: Value::Object(response),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::clean;
+
+    #[test]
+    fn clean_drops_control_characters_and_escape_sequences() {
+        assert_eq!(clean("\u{1b}[31mred\u{7}\n topic "), "[31mred topic");
+    }
+}

@@ -3,6 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+- The topic of a CI lease is sanitized like other worker topics, so terminal escape and control characters no longer reach the TUI and web console.
+
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
