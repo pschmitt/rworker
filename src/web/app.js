@@ -3281,6 +3281,8 @@ function moveSelection(delta) {
 document.addEventListener("keydown", (event) => {
   if (!state.authenticated) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    // Ctrl+K belongs to the shell while the SSH terminal has focus.
+    if (event.target.closest?.(".xterm") || $("terminal-dialog").open) return;
     event.preventDefault();
     if ($("palette").open) $("palette").close();
     else openPalette();
