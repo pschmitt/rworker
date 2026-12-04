@@ -8,6 +8,7 @@ from datetime import datetime
 
 from aiohttp import ClientError, ClientResponseError
 from homeassistant.const import CONF_TOKEN, CONF_URL, Platform
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -16,6 +17,7 @@ from .api import Controller
 from .services import async_register_actions
 
 DOMAIN = "rworker"
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 LOGGER = logging.getLogger(__name__)
 # A connection that lasted this long counts as healthy: only then does the
