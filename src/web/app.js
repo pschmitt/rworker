@@ -192,6 +192,13 @@ function lock() {
   state.rows = {};
   state.selected = null;
   rowCache.clear();
+  tableCache.clear();
+  state.logText = "";
+  state.logRendered = "";
+  state.logSgr = {};
+  state.detailJobs = null;
+  state.logsJobs = null;
+  eventCursor = null;
   lastRenderKey = "";
   detailRequest++;
   stream?.close();
@@ -714,6 +721,12 @@ function renderWorkerList(visible, now) {
 }
 
 const tableCache = new Map();
+// Drop cached nodes of workers that are gone, so the caches stay as small
+// as the inventory.
+function pruneRowCaches() {
+  const names = new Set((state.rows.workers || []).map((row) => row.name));
+  for (const cache of [rowCache, tableCache]) for (const name of cache.keys()) if (!names.has(name)) cache.delete(name);
+}
 function tableRow(row, now) {
   const lease = leaseInfo(row, now);
   const data = JSON.stringify([row.topic, row.agent, row.status, row.retired, lease.text, lease.tone, Math.round(lease.pct / 5), isNew(row, now)]);
@@ -1588,6 +1601,7 @@ async function refresh(manual = false) {
     const data = await request(view);
     if (state.token !== access) return;
     state.rows[view] = Array.isArray(data) ? data : [];
+    if (view === "workers") pruneRowCaches();
     // The Jobs view offers SSH, extend and delete per worker, so it needs
     // fresh workers, not whatever was loaded last.
     if (view !== "workers" && (!state.rows.workers || view === "jobs")) {
@@ -1957,9 +1971,15 @@ function editTopic() {
     const value = input.value.trim();
     lastHeadKey = "";
     if (save && value !== (row.topic || "")) {
+      const previous = row.topic;
       row.topic = value;
       renderDetailHead();
-      await runAction({ action: "topic", worker: row.name, topic: value }, "Topic saved.");
+      // A failed save must not leave the unsaved topic on screen.
+      if (!await runAction({ action: "topic", worker: row.name, topic: value }, "Topic saved.") && row.topic === value) {
+        row.topic = previous;
+        lastHeadKey = "";
+        if (state.selected === row) renderDetailHead();
+      }
     } else renderDetailHead();
   };
   input.addEventListener("keydown", (event) => {
@@ -3521,8 +3541,10 @@ setInterval(() => {
 }, 5000);
 // Job lists follow the "jobs" messages of the update socket; this timer
 // only catches up after a missed message or a reconnect.
+let refreshingJobs = false;
 async function refreshJobs() {
-  if (!state.authenticated) return;
+  if (!state.authenticated || refreshingJobs) return;
+  refreshingJobs = true;
   try {
     state.rows.jobs = await request("jobs");
     renderNav(Date.now() / 1000);
@@ -3532,7 +3554,7 @@ async function refreshJobs() {
       const view = $("results").querySelector(".logs-view");
       if (view) fillLogsPickers(view);
     }
-  } catch { /* Shown when the Jobs page is opened. */ }
+  } catch { /* Shown when the Jobs page is opened. */ } finally { refreshingJobs = false; }
   if (state.selected) loadDetailJobs(state.selected);
 }
 setInterval(() => { if (!document.hidden) refreshJobs(); }, 60000);
