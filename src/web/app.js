@@ -466,9 +466,9 @@ const filterTests = {
   },
   events: {
     all: () => true,
-    workers: (row) => row.kind.startsWith("worker-"),
-    jobs: (row) => row.kind.startsWith("job-"),
-    state: (row) => row.kind.endsWith("-state"),
+    workers: (row) => String(row.kind ?? "").startsWith("worker-"),
+    jobs: (row) => String(row.kind ?? "").startsWith("job-"),
+    state: (row) => String(row.kind ?? "").endsWith("-state"),
     failures: (row) => /exit [1-9]|error|failed|failure/i.test(row.details || ""),
   },
 };
@@ -1078,7 +1078,8 @@ const eventKinds = {
   "worker-state": ["chg", "swap", "Worker"], "job-added": ["job", "play", "Job started"], "job-state": ["job", "jobs", "Job"],
 };
 function eventKind(row) {
-  return eventKinds[row.kind] || ["chg", "info", row.kind.replaceAll("-", " ")];
+  const kind = String(row.kind ?? "");
+  return eventKinds[kind] || ["chg", "info", kind.replaceAll("-", " ") || "event"];
 }
 
 // Event toasts: new events since the last look, in the bottom right corner.
@@ -1131,14 +1132,11 @@ function renderEvents(visible, now) {
     const meta = [row.profile, row.topic, row.agent, row.owner].filter(Boolean).join(" · ");
     const node = el("div", "event",
       el("span", "event-dot " + dot, icon(ic)),
-      el("div", null, el("div", "event-what", el("span", null, verb + " "), target, ...eventDetails(row.details)), meta ? el("div", "event-meta", meta) : null),
+      el("div", null, el("div", "event-what", button(verb, () => openEvent(row, verb), { cls: "event-open", title: "Event details" }), " ", target, ...eventDetails(row.details)), meta ? el("div", "event-meta", meta) : null),
       el("div", "event-when", el("div", null, timeOfDay(row.timestamp)), el("div", null, relative(row.timestamp, now))));
-    // The whole row opens the event; the target keeps opening the worker.
-    node.tabIndex = 0;
-    node.setAttribute("role", "button");
-    node.setAttribute("aria-label", verb + " " + row.target + ": details");
-    node.addEventListener("click", (event) => { if (!event.target.closest(".target")) openEvent(row, verb); });
-    node.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target === node) openEvent(row, verb); });
+    // Mouse users can click anywhere on the row; keyboard and assistive
+    // technology use the verb button, so no control is nested in another.
+    node.addEventListener("click", (event) => { if (!event.target.closest("button")) openEvent(row, verb); });
     container.append(node);
   }
   showMore(container, visible.length);
