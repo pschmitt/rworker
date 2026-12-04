@@ -81,12 +81,25 @@ fn read(dir: &Path) -> io::Result<History> {
     }
 }
 
+/// Releases a flock with LOCK_UN before its descriptor closes: a child forked
+/// at that moment shares the descriptor until it execs and would keep the
+/// lock held.
+struct Unlock<'a>(&'a File);
+
+impl Drop for Unlock<'_> {
+    fn drop(&mut self) {
+        // SAFETY: flock borrows the live descriptor.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 fn update(dir: &Path, change: impl FnOnce(&mut History, i64) -> bool) -> io::Result<()> {
     let guard = File::open(dir)?;
     // SAFETY: the live directory descriptor is held until the update ends.
     if unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    let _unlock = Unlock(&guard);
     let mut history = match read(dir) {
         // An unreadable file would otherwise fail every update, forever.
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {

@@ -189,7 +189,20 @@ fn hosted(lease: &Value) -> bool {
     lease["kind"] == "github"
 }
 
-fn lock(path: &Path, operation: libc::c_int) -> io::Result<File> {
+/// A held flock that is released with LOCK_UN when dropped. Closing the
+/// descriptor alone is not enough: a child forked at that moment (any
+/// subprocess the gateway starts) shares the descriptor until it execs and
+/// keeps the lock held.
+struct Flock(File);
+
+impl Drop for Flock {
+    fn drop(&mut self) {
+        // SAFETY: flock borrows the live descriptor of this file.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+fn lock(path: &Path, operation: libc::c_int) -> io::Result<Flock> {
     let file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -199,7 +212,7 @@ fn lock(path: &Path, operation: libc::c_int) -> io::Result<File> {
     loop {
         // SAFETY: flock uses the descriptor only while this file is alive.
         if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
-            return Ok(file);
+            return Ok(Flock(file));
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {
@@ -208,7 +221,7 @@ fn lock(path: &Path, operation: libc::c_int) -> io::Result<File> {
     }
 }
 
-fn idle_lock(directory: &Path) -> io::Result<Option<File>> {
+fn idle_lock(directory: &Path) -> io::Result<Option<Flock>> {
     match lock(
         &directory.join("sessions.lock"),
         libc::LOCK_EX | libc::LOCK_NB,
