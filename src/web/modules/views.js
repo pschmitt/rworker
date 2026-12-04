@@ -1,6 +1,6 @@
 import { prefs, rowCache, shared, state, tableCache } from "./state.js";
 import { $, button, dropdown, el, emptyState, glyph, icon, iconButton, narrow, openMenu } from "./dom.js";
-import { agentIcons, ciProviders, dayLabel, diskLabel, eventKind, filterTests, githubGlyph, gitlabGlyph, isPool, jobTone, leaseInfo, profileGlyph, profileProvider, profileSpecs, providerKey, ramLabel, relative, searchMatch, timeOfDay, timestamp, viewFilters, workerGlyph, workerKind } from "./format.js";
+import { agentIcons, ciProviders, dayLabel, diskLabel, eventKind, filterTests, glyphClass, isPool, jobTone, leaseInfo, profileGlyph, profileProvider, profileSpecs, providerKey, ramLabel, relative, searchMatch, sortRows, timeOfDay, timestamp, viewFilters, workerGlyph, workerKind } from "./format.js";
 import { workerMenu } from "./detail.js";
 import { renderLogsView } from "./logs.js";
 import { form, runAction } from "./forms.js";
@@ -9,7 +9,7 @@ import { request } from "./net.js";
 
 export function workerTile(row) {
   const glyph = workerGlyph(row);
-  const kind = glyph === githubGlyph ? " github" : glyph === gitlabGlyph ? " gitlab" : isPool(row) ? " pool" : "";
+  const kind = glyphClass(glyph, row) === "adhoc" ? "" : " " + glyphClass(glyph, row);
   const tile = el("span", "tile" + kind + (row.retired ? " retired" : ""), glyph);
   tile.setAttribute("aria-hidden", "true");
   return tile;
@@ -247,29 +247,42 @@ export function workerSub(row) {
   return row.topic || row.label || (isPool(row) ? row.kind + " pool" : row.owner) || "";
 }
 
+function markCurrent(node, current) {
+  if (current) node.setAttribute("aria-current", "true");
+  else node.removeAttribute("aria-current");
+}
+
+// The cached node of ROW when DATA is unchanged, with its selection updated.
+function cachedRow(cache, row, data) {
+  const node = cache.fresh(row.name, data);
+  if (node) markCurrent(node, state.selected?.name === row.name);
+  return node;
+}
+
+// Links a new row node to its worker, flashes it when something notable
+// changed (not on the lease countdown) and caches it.
+function storeRow(cache, row, data, notable, node) {
+  node.href = workerHash(row);
+  node.dataset.worker = row.name;
+  markCurrent(node, state.selected?.name === row.name);
+  if (cache.changed(row.name, notable)) node.classList.add("flash");
+  cache.store(row.name, data, notable, node);
+  return node;
+}
+
 function workerRow(row, now) {
   const lease = leaseInfo(row, now);
   const data = JSON.stringify([row.topic, row.label, row.status, row.retired, lease.text, lease.tone, Math.round(lease.pct / 5), row.icon, isNew(row, now)]);
-  const current = state.selected?.name === row.name;
-  const cached = rowCache.get(row.name);
-  if (cached && cached.data === data) {
-    if (current) cached.node.setAttribute("aria-current", "true");
-    else cached.node.removeAttribute("aria-current");
-    return cached.node;
-  }
+  const reused = cachedRow(rowCache, row, data);
+  if (reused) return reused;
   const node = el("a", "row worker-item");
-  node.href = workerHash(row);
-  node.dataset.worker = row.name;
-  if (current) node.setAttribute("aria-current", "true");
   const right = lease.kind === "pool" ? el("span", "pill" + (lease.tone === "busy" ? " busy" : ""), lease.text) :
     lease.kind === "retired" ? el("span", "lease-text", relative(row.created_at, now)) :
       el("span", "lease", el("span", "lease-text" + (lease.tone ? " " + lease.tone : ""), lease.text), leaseBar(lease));
   node.append(workerTile(row), el("span", "ident", el("span", "name-line", el("span", "name", row.name), newBadge(row, now)), el("span", "sub", workerSub(row))), right);
   // Flash only on changes worth noticing, not on the lease countdown.
   const notable = JSON.stringify([row.topic, row.label, row.status, row.retired, row.pool_state, row.agent, lease.tone]);
-  if (cached && cached.notable !== notable) node.classList.add("flash");
-  rowCache.set(row.name, { node, data, notable });
-  return node;
+  return storeRow(rowCache, row, data, notable, node);
 }
 
 function renderWorkerList(visible, now) {
@@ -293,35 +306,24 @@ function renderWorkerList(visible, now) {
 // as the inventory.
 export function pruneRowCaches() {
   const names = new Set((state.rows.workers || []).map((row) => row.name));
-  for (const cache of [rowCache, tableCache]) for (const name of cache.keys()) if (!names.has(name)) cache.delete(name);
+  for (const cache of [rowCache, tableCache]) cache.prune(names);
 }
 
 function tableRow(row, now) {
   const lease = leaseInfo(row, now);
   const data = JSON.stringify([row.topic, row.agent, row.status, row.retired, lease.text, lease.tone, Math.round(lease.pct / 5), isNew(row, now)]);
-  const current = state.selected?.name === row.name;
-  const cached = tableCache.get(row.name);
-  if (cached && cached.data === data) {
-    if (current) cached.node.setAttribute("aria-current", "true");
-    else cached.node.removeAttribute("aria-current");
-    return cached.node;
-  }
+  const reused = cachedRow(tableCache, row, data);
+  if (reused) return reused;
   const status = row.retired ? ["retired", "idle"] : lease.kind === "pool" ? [row.pool_state, lease.tone === "busy" ? "busy" : "idle"] :
     [String(row.status || "?").toLowerCase(), /^(active|ready)$/i.test(row.status) ? "good" : /^(build|boot|deleting|pending)/i.test(row.status) ? "busy" : "bad"];
   const kind = workerKind(row);
   const glyphChar = workerGlyph(row);
-  const glyphClass = glyphChar === githubGlyph ? "github" : glyphChar === gitlabGlyph ? "gitlab" : isPool(row) ? "pool" : "adhoc";
-  const node = el("a", "ctr worker-item", el("span", "mark"), el("span", "nm", row.name, newBadge(row, now) ? " " : null, newBadge(row, now)), el("span", "kd", glyph(glyphChar, glyphClass), el("span", "muted", kind)), el("span", "st-" + status[1], status[0]),
+  const node = el("a", "ctr worker-item", el("span", "mark"), el("span", "nm", row.name, newBadge(row, now) ? " " : null, newBadge(row, now)), el("span", "kd", glyph(glyphChar, glyphClass(glyphChar, row)), el("span", "muted", kind)), el("span", "st-" + status[1], status[0]),
     agentLabel(row.agent), el("span", "tp", row.topic || ""),
     el("span", "ls", leaseBar(lease), el("span", "lease-text" + (lease.tone && lease.kind !== "pool" ? " " + lease.tone : ""), lease.kind === "pool" ? lease.text : lease.text.replace(" left", ""))),
     el("span", "muted", relative(row.created_at, now).replace(" ago", "")));
-  node.href = workerHash(row);
-  node.dataset.worker = row.name;
-  if (current) node.setAttribute("aria-current", "true");
   const notable = JSON.stringify([row.topic, row.status, row.retired, row.pool_state, row.agent, lease.tone]);
-  if (cached && cached.notable !== notable) node.classList.add("flash");
-  tableCache.set(row.name, { node, data, notable });
-  return node;
+  return storeRow(tableCache, row, data, notable, node);
 }
 
 // Column widths of the console table, dragged in the header and kept in
@@ -403,35 +405,36 @@ function tableSorted(rows, now) {
   const sort = state.tableSort;
   const column = sort && tableColumns.find(([, key]) => key === sort.key);
   if (!column) return sortWorkers(rows, now);
-  const value = column[2];
-  const empty = (v) => v === "" || v == null || v === Infinity;
-  return rows.slice().sort((a, b) => {
-    const left = value(a, now);
-    const right = value(b, now);
-    if (empty(left) || empty(right)) return empty(left) - empty(right);
-    const order = typeof left === "number" ? left - right : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
-    return sort.desc ? -order : order;
-  });
+  return sortRows(rows, (row) => column[2](row, now), sort.desc);
+}
+
+// The header row of a sortable table: one button per [label, key] column.
+// SORT is the current { key, desc }, APPLY stores a new one. WRAP may put
+// each heading in a cell of its own.
+function sortHead(columns, sort, apply, wrap = (heading) => heading) {
+  const head = el("div", "ctr head", el("span"));
+  for (const [label, key] of columns) {
+    const active = sort?.key === key;
+    const heading = button(null, () => {
+      apply(active && !sort.desc ? { key, desc: true } : { key, desc: false });
+      render();
+    }, { cls: "sort", title: "Sort by " + label.toLowerCase() });
+    heading.append(label, el("span", "arrow", active ? (sort.desc ? "↓" : "↑") : ""));
+    if (active) heading.setAttribute("aria-sort", sort.desc ? "descending" : "ascending");
+    head.append(wrap(heading, label, key));
+  }
+  return head;
 }
 
 function renderWorkerTable(visible, now) {
   const table = el("div", "ctable");
   table.setAttribute("role", "list");
   applyColumnWidths(table);
-  const head = el("div", "ctr head", el("span"));
-  for (const [label, key] of tableColumns) {
-    const active = state.tableSort?.key === key;
-    const heading = button(null, () => {
-      state.tableSort = active && !state.tableSort.desc ? { key, desc: true } : { key, desc: false };
-      render();
-    }, { cls: "sort", title: "Sort by " + label.toLowerCase() });
-    heading.append(label, el("span", "arrow", active ? (state.tableSort.desc ? "↓" : "↑") : ""));
-    if (active) heading.setAttribute("aria-sort", state.tableSort.desc ? "descending" : "ascending");
+  table.append(sortHead(tableColumns, state.tableSort, (next) => { state.tableSort = next; }, (heading, label, key) => {
     const cell = el("span", "th", heading);
     cell.append(columnResizer(table, cell, key, label));
-    head.append(cell);
-  }
-  table.append(head);
+    return cell;
+  }));
   const order = [];
   for (const row of tableSorted(visible, now).slice(0, state.limit)) {
     table.append(tableRow(row, now));
@@ -606,31 +609,11 @@ const jobColumns = [
 function renderJobTable(visible) {
   const table = el("div", "ctable jobs-table");
   table.setAttribute("role", "list");
-  const { workers, sorted } = jobContext(visible);
+  const { workers, sorted: unsorted } = jobContext(visible);
   const sort = state.jobSort;
   const column = sort && jobColumns.find(([, key]) => key === sort.key);
-  if (column) {
-    const value = (row) => column[2](row, workers.get(row.worker) || {});
-    sorted.sort((a, b) => {
-      const left = value(a);
-      const right = value(b);
-      if (!left || !right) return Number(!left) - Number(!right);
-      const order = String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
-      return sort.desc ? -order : order;
-    });
-  }
-  const head = el("div", "ctr head", el("span"));
-  for (const [label, key] of jobColumns) {
-    const active = sort?.key === key;
-    const heading = button(null, () => {
-      state.jobSort = active && !sort.desc ? { key, desc: true } : { key, desc: false };
-      render();
-    }, { cls: "sort", title: "Sort by " + label.toLowerCase() });
-    heading.append(label, el("span", "arrow", active ? (sort.desc ? "↓" : "↑") : ""));
-    if (active) heading.setAttribute("aria-sort", sort.desc ? "descending" : "ascending");
-    head.append(heading);
-  }
-  table.append(head);
+  const sorted = column ? sortRows(unsorted, (row) => column[2](row, workers.get(row.worker) || {}), sort.desc) : unsorted;
+  table.append(sortHead(jobColumns, sort, (next) => { state.jobSort = next; }));
   const shown = sorted.slice(0, state.limit);
   for (const row of shown) {
     const [tone] = jobTone(row.state);
@@ -724,28 +707,8 @@ function renderProfileTable(visible) {
   const table = el("div", "ctable profiles-table");
   const sort = state.profileSort;
   const column = sort && profileColumns.find(([, key]) => key === sort.key);
-  const rows = visible.slice();
-  if (column) {
-    rows.sort((a, b) => {
-      const left = column[2](a);
-      const right = column[2](b);
-      if (left === "" || right === "") return Number(left === "") - Number(right === "");
-      const order = typeof left === "number" ? left - right : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
-      return sort.desc ? -order : order;
-    });
-  }
-  const head = el("div", "ctr head", el("span"));
-  for (const [label, key] of profileColumns) {
-    const active = sort?.key === key;
-    const heading = button(null, () => {
-      state.profileSort = active && !sort.desc ? { key, desc: true } : { key, desc: false };
-      render();
-    }, { cls: "sort", title: "Sort by " + label.toLowerCase() });
-    heading.append(label, el("span", "arrow", active ? (sort.desc ? "↓" : "↑") : ""));
-    if (active) heading.setAttribute("aria-sort", sort.desc ? "descending" : "ascending");
-    head.append(heading);
-  }
-  table.append(head);
+  const rows = column ? sortRows(visible, column[2], sort.desc) : visible;
+  table.append(sortHead(profileColumns, sort, (next) => { state.profileSort = next; }));
   for (const row of rows) {
     const node = el("button", "ctr", el("span", "mark"),
       el("span", "nm", row.name, row.default ? " " : null, row.default ? el("span", "tag default", "default") : null),
@@ -880,7 +843,7 @@ export function workerOptions(includeAll) {
     options.push({
       value: row.name, label: row.name, mono: true,
       sub: [row.topic, row.agent, row.owner].filter(Boolean).join(" · "),
-      glyph: glyphChar, glyphCls: glyphChar === githubGlyph ? "github" : glyphChar === gitlabGlyph ? "gitlab" : isPool(row) ? "pool" : "adhoc",
+      glyph: glyphChar, glyphCls: glyphClass(glyphChar, row),
       meta: lease.text, group: isPool(row) ? (row.pool || row.kind) + " pool" : "Ad-hoc",
       search: [row.profile, row.kind].filter(Boolean).join(" "),
     });

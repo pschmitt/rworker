@@ -6,12 +6,22 @@ cargo test                      # unit tests, including the spec check
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo deny check
+node --test tests/web/*.test.mjs        # web console unit tests, no npm packages
 nix flake check --option allow-import-from-derivation true   # package, inventory API, MCP test (on a build host)
 ```
 
 The `hydraJobs` output imports from a derivation, so a plain `nix flake check`
 stops before it builds the checks; the option lets it continue. Run it on a
 build host, not on a laptop.
+
+## The web console
+
+`src/web/app.js` is the entry module; the rest of the console is in
+`src/web/modules/` (`state`, `dom`, `format`, `rowcache`, `views`, `detail`,
+`logs`, `forms`, `palette`, `term`, `net`) and is served as `/assets/modules/`.
+A new module goes into the `MODULES` table in `src/server/web.rs` and the
+service worker's cache list. `format.js` and `rowcache.js` stay free of the
+DOM so `tests/web/` can import them under Node.
 
 ## The command spec
 

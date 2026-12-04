@@ -227,26 +227,11 @@ export function renderLogsView() {
       location.hash = logsHash(worker, job.join("/"));
     }
   } });
-  const follow = button(state.follow ? "Following" : "Paused", () => setFollow(!state.follow), { cls: "btn sm follow" + (state.follow ? " on" : ""), ic: state.follow ? "pause" : "play", title: "Follow new output (F)" });
-  follow.setAttribute("aria-pressed", String(state.follow));
-  const toggle = (ic, title, on, change) => {
-    const node = iconButton(ic, title, () => { change(); node.classList.toggle("on"); node.setAttribute("aria-pressed", String(node.classList.contains("on"))); }, "btn sm icon" + (on ? " on" : ""));
-    node.setAttribute("aria-pressed", String(on));
-    return node;
-  };
-  const frame = el("div", "log-frame" + (state.wrap ? " wrap" : ""));
-  tools.append(workerSelect, jobSelect, el("span", "spacer"), follow,
-    toggle("wrap", "Wrap long lines (W)", state.wrap, () => { state.wrap = !state.wrap; frame.classList.toggle("wrap", state.wrap); }),
-    toggle("shield", "Redact secrets", state.redact, () => { state.redact = !state.redact; render(); }),
-    iconButton("copy", "Copy shown log (last 256 KB)", () => copy(stripAnsi(state.logText)), "btn sm icon"),
-    iconButton("download", "Download shown log (last 256 KB)", () => download(stripAnsi(state.logText), (state.logsWorker || "all-workers") + (state.logsJob ? "-" + state.logsJob : "") + "-tail.log"), "btn sm icon"),
-    fullscreenButton(container));
-  const pre = el("pre", null, "Connecting…");
-  pre.tabIndex = 0;
-  const jump = button("Jump to latest", () => { pre.scrollTop = pre.scrollHeight; if (!state.follow) setFollow(true); }, { cls: "btn sm jump", ic: "down" });
-  jump.hidden = true;
-  pre.addEventListener("scroll", () => { jump.hidden = pre.scrollHeight - pre.clientHeight - pre.scrollTop < 12; }, { passive: true });
-  frame.append(el("span", "live", "Connecting…"), pre, jump);
+  const frame = logFrame({ liveText: "Connecting…", preText: "Connecting…", canFollow: true });
+  tools.append(workerSelect, jobSelect, el("span", "spacer"), ...logActions({
+    frame, target: container, canFollow: true, onRedact: render,
+    filename: (state.logsWorker || "all-workers") + (state.logsJob ? "-" + state.logsJob : "") + "-tail.log",
+  }));
   container.append(tools, frame);
   results.replaceChildren(container);
   fillLogsPickers(container);
@@ -429,11 +414,52 @@ export function setLogFullscreen(enabled) {
   document.body.classList.toggle("log-fullscreen-open", enabled);
 }
 
+// A toggle button for the log tools; CHANGE flips the setting it stands for.
+function logToggle(ic, title, on, change) {
+  const node = iconButton(ic, title, () => {
+    change();
+    node.classList.toggle("on");
+    node.setAttribute("aria-pressed", String(node.classList.contains("on")));
+  }, "btn sm icon" + (on ? " on" : ""));
+  node.setAttribute("aria-pressed", String(on));
+  return node;
+}
+
+// The log itself: live indicator, scrolling <pre> and "Jump to latest".
+// Only a log that can be followed jumps back into follow mode.
+function logFrame({ liveText, preText, canFollow }) {
+  const frame = el("div", "log-frame" + (state.wrap ? " wrap" : ""));
+  const pre = el("pre", null, preText);
+  pre.tabIndex = 0;
+  const jump = button("Jump to latest", () => { pre.scrollTop = pre.scrollHeight; if (!state.follow && canFollow) setFollow(true); }, { cls: "btn sm jump", ic: "down" });
+  jump.hidden = true;
+  pre.addEventListener("scroll", () => { jump.hidden = pre.scrollHeight - pre.clientHeight - pre.scrollTop < 12; }, { passive: true });
+  frame.append(el("span", "live", liveText), pre, jump);
+  return frame;
+}
+
+// The tools both log viewers end with: follow (when the log can be
+// followed), wrap, redact, copy, download and full screen.
+function logActions({ frame, target, canFollow, onRedact, filename }) {
+  const actions = [];
+  if (canFollow) {
+    const follow = button(state.follow ? "Following" : "Paused", () => setFollow(!state.follow), { cls: "btn sm follow" + (state.follow ? " on" : ""), ic: state.follow ? "pause" : "play", title: "Follow new output (F)" });
+    follow.setAttribute("aria-pressed", String(state.follow));
+    actions.push(follow);
+  }
+  actions.push(
+    logToggle("wrap", "Wrap long lines (W)", state.wrap, () => { state.wrap = !state.wrap; frame.classList.toggle("wrap", state.wrap); }),
+    logToggle("shield", "Redact secrets", state.redact, () => { state.redact = !state.redact; onRedact(); }),
+    iconButton("copy", "Copy shown log (last 256 KB)", () => copy(stripAnsi(state.logText)), "btn sm icon"),
+    iconButton("download", "Download shown log (last 256 KB)", () => download(stripAnsi(state.logText), filename), "btn sm icon"),
+    fullscreenButton(target));
+  return actions;
+}
+
 export function buildLogPane(row) {
   const output = $("detail-output");
   const tools = el("div", "log-tools");
   const jobSelect = dropdown({ label: "Job", searchPlaceholder: "Job", onChange: (value) => select(row, value || null) });
-  const live = el("span", "live", row.retired ? "Archived" : "Snapshot");
   const search = el("label", "search", icon("search"));
   const input = el("input");
   input.type = "search";
@@ -447,34 +473,11 @@ export function buildLogPane(row) {
     filterTimer = setTimeout(() => setLog(state.logText, { keepEnd: false }), 150);
   });
   search.append(input);
-  const toggle = (label, ic, on, change, title) => {
-    const node = iconButton(ic, title, () => {
-      change();
-      node.classList.toggle("on");
-      node.setAttribute("aria-pressed", String(node.classList.contains("on")));
-    }, "btn sm icon" + (on ? " on" : ""));
-    node.setAttribute("aria-pressed", String(on));
-    return node;
-  };
-  tools.append(jobSelect, el("span", "spacer"), search);
-  if (!row.retired) {
-    const follow = button(state.follow ? "Following" : "Paused", () => setFollow(!state.follow), { cls: "btn sm follow" + (state.follow ? " on" : ""), ic: state.follow ? "pause" : "play", title: "Follow new output (F)" });
-    follow.setAttribute("aria-pressed", String(state.follow));
-    tools.append(follow);
-  }
-  tools.append(
-    toggle("Wrap", "wrap", state.wrap, () => { state.wrap = !state.wrap; output.querySelector(".log-frame")?.classList.toggle("wrap", state.wrap); }, "Wrap long lines (W)"),
-    toggle("Redact", "shield", state.redact, () => { state.redact = !state.redact; updateDetail(true); }, "Redact secrets"),
-    iconButton("copy", "Copy shown log (last 256 KB)", () => copy(stripAnsi(state.logText)), "btn sm icon"),
-    iconButton("download", "Download shown log (last 256 KB)", () => download(stripAnsi(state.logText), `${row.name}${state.job ? "-" + state.job : ""}-tail.log`), "btn sm icon"),
-    fullscreenButton(output));
-  const frame = el("div", "log-frame" + (state.wrap ? " wrap" : ""));
-  const pre = el("pre", null, "Loading…");
-  pre.tabIndex = 0;
-  const jump = button("Jump to latest", () => { pre.scrollTop = pre.scrollHeight; if (!state.follow && !row.retired) setFollow(true); }, { cls: "btn sm jump", ic: "down" });
-  jump.hidden = true;
-  pre.addEventListener("scroll", () => { jump.hidden = pre.scrollHeight - pre.clientHeight - pre.scrollTop < 12; }, { passive: true });
-  frame.append(live, pre, jump);
+  const frame = logFrame({ liveText: row.retired ? "Archived" : "Snapshot", preText: "Loading…", canFollow: !row.retired });
+  tools.append(jobSelect, el("span", "spacer"), search, ...logActions({
+    frame, target: output, canFollow: !row.retired, onRedact: () => updateDetail(true),
+    filename: `${row.name}${state.job ? "-" + state.job : ""}-tail.log`,
+  }));
   output.replaceChildren(tools, frame);
   renderLogTools();
 }

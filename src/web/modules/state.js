@@ -1,3 +1,5 @@
+import { RowCache } from "./rowcache.js";
+
 // Mutable values shared between modules. Module bindings cannot be
 // reassigned by an importer, so they live on one object.
 export const shared = {
@@ -46,6 +48,6 @@ export const state = {
   logsWorker: "", logsJob: "", logsJobs: null, logsKey: "",
 };
 
-export const rowCache = new Map();
+export const rowCache = new RowCache();
 
-export const tableCache = new Map();
+export const tableCache = new RowCache();

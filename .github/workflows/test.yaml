@@ -38,6 +38,13 @@ jobs:
       - run: python3 tests/mcp/test-rworker-mcp.py
       - run: python3 tests/github-app-token.py
       - run: python3 tests/github-job-agent.py
+  # Unit tests of the web console's pure functions (parsers, formatting,
+  # filters, row cache); no npm packages.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node --test tests/web/*.test.mjs
   # Drives the Bash and Zsh completions through real line editors.
   completions:
     runs-on: ubuntu-latest

@@ -34,6 +34,11 @@ export function workerGlyph(row) {
   return "\u{f048b}";
 }
 
+// The style class of a worker's glyph CHAR: its provider, or pool or ad-hoc.
+export function glyphClass(char, row) {
+  return char === githubGlyph ? "github" : char === gitlabGlyph ? "gitlab" : isPool(row) ? "pool" : "adhoc";
+}
+
 export function profileGlyph(row) {
   if (row.provider === "github") return githubGlyph;
   if (row.provider === "gitlab") return gitlabGlyph;
@@ -230,7 +235,7 @@ const logSearchFields = [
   { key: "agent-id", label: "Agent ID", property: "agent_id" },
 ];
 
-function logSearchToken(query, caret) {
+export function logSearchToken(query, caret) {
   let start = 0, end = query.length, quoted = false, escaped = false;
   for (let i = 0; i < query.length; i++) {
     const char = query[i];
@@ -346,4 +351,18 @@ export function whenLabel(seconds) {
   const day = dayLabel(seconds);
   const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (day === "Today" ? "today" : day === "Yesterday" ? "yesterday" : Math.round((seconds - Date.now() / 1000) / 3600) < 36 ? "tomorrow" : date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })) + " at " + time;
+}
+
+// ROWS ordered by VALUE(row) (a copy, the sort is stable). Numbers compare
+// as numbers, everything else as text with numbers in order ("w2" < "w10");
+// empty values go last whichever way the order runs.
+export function sortRows(rows, value, desc = false) {
+  const empty = (v) => v === "" || v == null || v === Infinity;
+  return rows.slice().sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    if (empty(left) || empty(right)) return empty(left) - empty(right);
+    const order = typeof left === "number" ? left - right : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
+    return desc ? -order : order;
+  });
 }

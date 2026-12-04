@@ -39,6 +39,7 @@ const MODULES: &[(&str, &str)] = &[
     ("palette.js", include_str!("../web/modules/palette.js")),
     ("term.js", include_str!("../web/modules/term.js")),
     ("net.js", include_str!("../web/modules/net.js")),
+    ("rowcache.js", include_str!("../web/modules/rowcache.js")),
 ];
 
 type Failure = (StatusCode, &'static str);
