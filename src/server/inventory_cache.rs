@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -139,13 +139,15 @@ fn generation(dir: &Path, marker: &str) -> io::Result<String> {
 fn replace(
     dir: &Path,
     name: &str,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
 ) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let temporary = dir.join(format!(".{name}-{}", std::process::id()));
     let result = (|| {
-        let mut file = File::create(&temporary)?;
+        let mut file = BufWriter::new(File::create(&temporary)?);
         write(&mut file)?;
+        file.flush()?;
+        let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
         // Readers in other units (the web and automation API) rely on the
         // group bit; a writer's umask (the builder gateway's is 0077) must
         // not hide the snapshot or a generation from them.

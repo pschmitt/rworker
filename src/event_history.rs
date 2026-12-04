@@ -109,8 +109,12 @@ fn update(dir: &Path, change: impl FnOnce(&mut History, i64) -> bool) -> io::Res
     }
     let temporary = dir.join(format!(".events-{}", std::process::id()));
     let result = (|| {
-        let mut file = File::create(&temporary)?;
-        serde_json::to_writer(&mut file, &history)?;
+        let mut writer = io::BufWriter::new(File::create(&temporary)?);
+        serde_json::to_writer(&mut writer, &history)?;
+        io::Write::flush(&mut writer)?;
+        let file = writer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
         file.set_permissions(fs::Permissions::from_mode(0o660))?;
         file.sync_all()?;
         fs::rename(&temporary, dir.join("events.json"))?;
