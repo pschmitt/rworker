@@ -895,13 +895,16 @@ impl App {
                         && let Some(view) = self.text_view(view_id)
                         && !view.has_live_output
                     {
-                        view.lines.extend(
-                            out.lines()
-                                .rev()
-                                .take(MAX_LINES)
-                                .map(|text| (text.to_owned(), false)),
-                        );
-                        view.lines.make_contiguous().reverse();
+                        // The snapshot goes in front, in order; lines queued
+                        // already (stderr, a retry notice) keep theirs.
+                        let all: Vec<&str> = out.lines().collect();
+                        let start = all.len().saturating_sub(MAX_LINES);
+                        for text in all[start..].iter().rev() {
+                            view.lines.push_front(((*text).to_owned(), false));
+                        }
+                        while view.lines.len() > MAX_LINES {
+                            view.lines.pop_front();
+                        }
                         view.seeded = true;
                     }
                 }
