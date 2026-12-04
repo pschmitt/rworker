@@ -143,7 +143,16 @@ enum Backend<'a> {
     GitLab(GitLab<'a>),
 }
 
-impl Backend<'_> {
+/// The provider's workflow runs a lease relies on. A trait so that tests
+/// need no forge API.
+trait Runs {
+    fn dispatch(&self, id: &str, profile: &str) -> Result<u64, String>;
+    fn status(&self, id: u64) -> Result<RunStatus, String>;
+    fn job_id(&self, id: u64) -> Option<u64>;
+    fn cancel(&self, id: u64) -> Result<(), String>;
+}
+
+impl Runs for Backend<'_> {
     fn dispatch(&self, id: &str, profile: &str) -> Result<u64, String> {
         match self {
             Self::GitHub(api) => api.dispatch(id, profile),
@@ -1149,7 +1158,7 @@ fn now() -> u64 {
         .as_secs()
 }
 
-fn create(root: &Path, backend: &Backend<'_>, mut lease: Lease) -> Result<Value, String> {
+fn create(root: &Path, backend: &impl Runs, mut lease: Lease) -> Result<Value, String> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -1218,7 +1227,7 @@ fn create(root: &Path, backend: &Backend<'_>, mut lease: Lease) -> Result<Value,
 fn reconcile(
     dir: &Path,
     lease: &mut Lease,
-    backend: &Backend<'_>,
+    backend: &impl Runs,
     cancel: bool,
     guard: File,
 ) -> Result<(), String> {
