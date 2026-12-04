@@ -383,7 +383,13 @@ mod tests {
             "half-close is not leaving"
         );
         drop(client);
-        assert!(client_gone(server.as_raw_fd()));
+        // A child that another test forks at this moment holds a copy of the
+        // client end until it execs, so the hangup can come a moment later.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !client_gone(server.as_raw_fd()) {
+            assert!(std::time::Instant::now() < deadline, "full close not seen");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
