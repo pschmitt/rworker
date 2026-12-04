@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- Buttons, filter chips, tabs and palette rows are at least 44 px on touch screens.
+
 - The web console's worker tabs and command palette expose proper ARIA roles and relationships, and the tabs work with the arrow keys.
 
 - Settings can turn off the console's single-key shortcuts; Esc and Ctrl+K keep working.

@@ -797,3 +797,10 @@ body.resizing.col, :root[data-layout="console"] body.resizing.col { cursor: col-
 :root[data-theme="light"] .tag.new { color: #a84f00; }
 @media (prefers-color-scheme: light) { :root[data-theme="system"] .tag.new { color: #a84f00; } }
 .ctr .nm .tag.new { vertical-align: 1px; }
+
+/* Touch screens: controls get at least 44 px to hit (WCAG 2.5.5). */
+@media (pointer: coarse) {
+  .btn, .btn.sm, .chip, .tab, select { min-height: 44px; }
+  .btn.icon, .btn.sm.icon { min-width: 44px; }
+  .palette-item, .log-search-option { min-height: 44px; }
+}
