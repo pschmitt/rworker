@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- The SSH terminal asks before closing a live session, can no longer be opened twice, and reports when its component did not load or the connection was refused.
+
 - The log viewer's Copy and Download buttons say they cover the shown tail (last 256 KB); downloads end in -tail.log.
 
 - Typing in the console search and the log filter stays responsive on large inventories and long logs.

@@ -1993,8 +1993,23 @@ function renderTabs() {
   }
 }
 
+// Whether the open terminal has a live SSH session (asks before closing it).
+let terminalLive = () => false;
+
+function closeTerminal() {
+  const dialog = $("terminal-dialog");
+  if (!dialog.open) return;
+  if (terminalLive() && !confirm("Close the SSH session?")) return;
+  dialog.close();
+}
+
 function openTerminal(row) {
   const dialog = $("terminal-dialog");
+  if (dialog.open) return;
+  if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
+    fail("The terminal component did not load. Reload the page and try again.");
+    return;
+  }
   const screen = $("terminal-screen");
   const status = $("terminal-status");
   const terminal = new Terminal({
@@ -2016,6 +2031,7 @@ function openTerminal(row) {
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
   let ready = false;
+  terminalLive = () => ready;
   const dimensions = () => ({ cols: Math.min(terminal.cols, 512), rows: Math.min(terminal.rows, 256) });
   socket.onopen = () => {
     socket.send(JSON.stringify({ token: state.token, size: dimensions() }));
@@ -2033,7 +2049,7 @@ function openTerminal(row) {
   };
   socket.onerror = () => {
     failed = true;
-    status.textContent = "Could not connect to the SSH terminal.";
+    status.textContent = "Could not connect to the SSH terminal. The console may be at its session limit, or your sign-in expired; close this and try again.";
   };
   socket.onclose = () => {
     if (!failed) status.textContent = ready ? "Disconnected" : "SSH connection closed.";
@@ -2114,6 +2130,7 @@ function openTerminal(row) {
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
     socket.close();
     terminal.dispose();
+    terminalLive = () => false;
   }, { once: true });
   terminal.focus();
 }
@@ -3442,7 +3459,11 @@ applyPrefs();
 $("settings-mobile").addEventListener("click", openSettings);
 $("settings-close").addEventListener("click", () => $("settings").close());
 $("keys-close").addEventListener("click", () => $("keys").close());
-$("terminal-close").addEventListener("click", () => $("terminal-dialog").close());
+$("terminal-close").addEventListener("click", closeTerminal);
+$("terminal-dialog").addEventListener("cancel", (event) => {
+  // Esc: keep a live session unless the user confirms.
+  if (terminalLive()) { event.preventDefault(); closeTerminal(); }
+});
 $("profile-close").addEventListener("click", () => $("profile-dialog").close());
 $("event-close").addEventListener("click", () => $("event-dialog").close());
 $("cancel").addEventListener("click", () => $("dialog").close());
