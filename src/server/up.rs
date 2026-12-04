@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -23,9 +24,17 @@ pub(super) struct Args<'a> {
     tailscale_tags: Vec<&'a str>,
     scratch: bool,
     no_token: bool,
+    /// A name chosen by the caller, who recorded it before creating the
+    /// worker. Never parsed from a client's flags.
+    name: Option<&'a str>,
 }
 
 impl<'a> Args<'a> {
+    pub fn named(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
     pub fn parse(args: &'a [String]) -> Result<Self, String> {
         let mut parsed = Self::default();
         let mut args = args.iter().map(String::as_str);
@@ -84,6 +93,53 @@ impl<'a> Args<'a> {
     }
 }
 
+/// The signal that asked `rworker server ... up` to stop, or 0. Only
+/// [`trapped`] installs the handlers, so the builder gateway, which calls
+/// [`up`] in-process, keeps its own signal behavior.
+static STOP: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn note_signal(signal: libc::c_int) {
+    STOP.store(signal, Ordering::SeqCst);
+}
+
+fn trap_signals() {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the handler only stores into an atomic. No SA_RESTART, so
+        // a blocked wait returns early.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = note_signal as extern "C" fn(libc::c_int) as usize;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+}
+
+fn interrupted() -> Option<i32> {
+    Some(STOP.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
+}
+
+fn check_interrupt() -> Result<(), String> {
+    match interrupted() {
+        Some(signal) => Err(format!("interrupted by signal {signal}")),
+        None => Ok(()),
+    }
+}
+
+/// [`up`] for `rworker server ... up`: on SIGTERM, SIGINT or SIGHUP in the
+/// middle of provisioning it deletes the half-created server, then exits
+/// with 128 plus the signal (what the control socket's grace period waits
+/// for before it kills this process).
+pub(super) fn trapped(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
+    trap_signals();
+    let result = up(cfg, args);
+    if let (Err(error), Some(signal)) = (&result, interrupted()) {
+        eprintln!("{error}");
+        std::process::exit(128 + signal);
+    }
+    result
+}
+
 /// An exclusive lock for creating ad-hoc workers, in `stateDir` when the
 /// controller has one.
 fn adhoc_lock(cfg: &Value) -> Result<Option<std::fs::File>, String> {
@@ -119,7 +175,7 @@ fn adhoc_lock(cfg: &Value) -> Result<Option<std::fs::File>, String> {
 }
 
 pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
-    let compute = OpenStack::from_settings(cfg)?;
+    let mut compute = OpenStack::from_settings(cfg)?;
     let netbird = NetBird::from_settings(cfg);
     let profile = args
         .profile
@@ -200,8 +256,14 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
     if args.keys.is_empty() {
         return Err("--ssh-key is required (the worker login's key)".into());
     }
-    let suffix = super::niks3::token_id().map_err(|err| err.to_string())?;
-    let name = format!("{prefix}{}", &suffix[..8]);
+    let name = match args.name {
+        Some(name) if name.starts_with(prefix) => name.to_owned(),
+        Some(name) => return Err(format!("worker name {name} lacks the prefix {prefix}")),
+        None => {
+            let suffix = super::niks3::token_id().map_err(|err| err.to_string())?;
+            format!("{prefix}{}", &suffix[..8])
+        }
+    };
     let expires = (epoch() + ttl as f64) as i64;
     let owner = args.owner.unwrap_or_default();
     let mut metadata: Map<String, Value> = [
@@ -249,7 +311,8 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
         user_data.insert("log_collector_key".into(), json!(blob));
     }
     let archive_logs = user_data.contains_key("log_collector_key");
-    let (id, mut metadata) = provision::create(
+    check_interrupt()?;
+    let created = provision::create(
         cfg,
         &compute,
         provision::Request {
@@ -261,17 +324,30 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
             metadata,
             user_data,
         },
-    )?;
+    );
+    let (id, mut metadata) = match created {
+        Ok(created) => created,
+        Err(error) => {
+            // A stop signal may have cut the create short after the cloud
+            // accepted it: nothing tracks that server, so delete it by name.
+            if interrupted().is_some()
+                && let Err(error) = compute.command(&["server", "delete", "--", &name])
+            {
+                eprintln!("deleting {name} after an interrupted create: {error}");
+            }
+            return Err(error);
+        }
+    };
     drop(slot);
     super::inventory_cache::invalidate_current();
     let result = (|| -> Result<Option<Value>, String> {
+        check_interrupt()?;
         let timeout = cfg["bootTimeout"]
             .as_u64()
             .ok_or("Missing setting: bootTimeout")?;
         let Some((host_key, ip, ips)) = ready(cfg, &compute, &id, &name, timeout)? else {
             return Ok(None);
         };
-        let mut compute = compute;
         finish_boot(
             cfg,
             &mut compute,
@@ -281,6 +357,7 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
             &mut metadata,
             &host_key,
         )?;
+        check_interrupt()?;
         let user = crate::worker_user::login_user(
             metadata.get("login_user").and_then(Value::as_str),
             false,
@@ -304,12 +381,15 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
             response["niks3_token"] =
                 super::niks3::install(cfg, &mut compute, &id, &name, &metadata, expires)?;
         }
+        // A client that stopped us will never learn this worker's name.
+        check_interrupt()?;
         Ok(Some(response))
     })();
     match result {
         Ok(Some(response)) => Ok(response),
         result => {
-            let compute = OpenStack::from_settings(cfg)?;
+            // The handle that created the server: building a new one could
+            // fail and leave the server behind.
             if matches!(result, Ok(None)) {
                 eprintln!("{}", boot_diagnostics(cfg, &compute, &id, &name));
             }
@@ -496,7 +576,11 @@ fn ready(
             Boot::Failed => return Ok(None),
             Boot::Ready(worker) => return Ok(Some(worker)),
         }
-        std::thread::sleep(Duration::from_secs(5));
+        // In short steps, so that a stop signal is noticed at once.
+        for _ in 0..50 {
+            check_interrupt()?;
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(None)
 }
@@ -584,5 +668,29 @@ mod args_tests {
         assert!(parse(&format!("command=\"sh\" {KEY}")).is_err());
         assert!(parse(&format!("{KEY}\nssh-ed25519 YWJj")).is_err());
         assert!(parse("fake-ssh").is_err());
+    }
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::{Args, STOP, check_interrupt, interrupted, trap_signals};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_trapped_signal_is_noted_and_stops_the_boot_wait() {
+        trap_signals();
+        assert_eq!(interrupted(), None);
+        assert!(check_interrupt().is_ok());
+        // SAFETY: raise delivers to this thread, whose handler is installed.
+        unsafe { libc::raise(libc::SIGTERM) };
+        assert_eq!(interrupted(), Some(libc::SIGTERM));
+        assert!(check_interrupt().unwrap_err().contains("signal 15"));
+        STOP.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn only_the_gateway_can_name_a_worker() {
+        assert!(Args::parse(&["--name=example-1".to_owned()]).is_err());
+        assert_eq!(Args::default().named("example-1").name, Some("example-1"));
     }
 }

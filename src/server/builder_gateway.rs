@@ -202,6 +202,22 @@ impl Drop for Flock {
     }
 }
 
+/// A lease recorded before the worker is created, so that a gateway that
+/// dies in `up` leaves a trace that names the worker. The state lock is held
+/// from this record until the real lease replaces it: whoever finds a
+/// pending lease under that lock knows its writer is gone.
+fn pending_lease(name: &str, owner: &str, profile: &str, ttl_seconds: u64) -> Value {
+    json!({
+        "pending": true, "name": name, "owner": owner, "profile": profile,
+        // Creating takes minutes at most; past the TTL nothing is left to wait for.
+        "expires_at": now() + ttl_seconds + 900, "last_use": 0,
+    })
+}
+
+fn pending(lease: &Value) -> bool {
+    lease["pending"] == true
+}
+
 fn lock(path: &Path, operation: libc::c_int) -> io::Result<Flock> {
     let file = OpenOptions::new()
         .write(true)
@@ -522,10 +538,13 @@ trait Workers {
         lease: &Value,
     ) -> Result<(), Box<dyn std::error::Error>>;
 
-    /// Lease a new worker for `target`.
+    /// Lease a new worker for `target`. An OpenStack worker is recorded as a
+    /// pending lease in `directory` before it is created, so that a process
+    /// that dies in the middle leaves a trace naming the worker.
     fn provision(
         &self,
         settings: &Value,
+        directory: &Path,
         target: &Target,
         ttl: &str,
         owner: &str,
@@ -560,6 +579,7 @@ impl Workers for Live {
     fn provision(
         &self,
         settings: &Value,
+        directory: &Path,
         target: &Target,
         ttl: &str,
         owner: &str,
@@ -589,7 +609,29 @@ impl Workers for Live {
                     &format!("agent={AGENT}"),
                 ]
                 .map(str::to_owned);
-                let mut lease = up::up(settings, up::Args::parse(&args)?)?;
+                // Record the worker's name before creating it: if this process
+                // dies in `up`, the next session or the reaper finds the
+                // lease and deletes the worker.
+                let name = format!(
+                    "{}{}",
+                    setting(settings, "adhocPrefix")?,
+                    &super::niks3::token_id()?[..8]
+                );
+                let ttl_seconds = super::duration_seconds(ttl).unwrap_or(HOSTED_MAX_SECONDS);
+                let placeholder = pending_lease(&name, owner, profile, ttl_seconds);
+                save(directory, &placeholder)?;
+                let mut lease = match up::up(settings, up::Args::parse(&args)?.named(&name)) {
+                    Ok(lease) => lease,
+                    Err(error) => {
+                        // `up` deletes what it created; make sure, and clear
+                        // the record. If that fails the record stays for the
+                        // reaper.
+                        if let Err(cleanup) = remove(settings, directory, &placeholder) {
+                            eprintln!("Could not clean up pending lease {name}: {cleanup}");
+                        }
+                        return Err(error.into());
+                    }
+                };
                 // Retain the connection details, without writing the full up response.
                 lease = json!({
                     "name": lease["name"], "ip": lease["ip"],
@@ -642,9 +684,9 @@ fn session(
     let mut current = load(directory)?;
     if let Some(lease) = &current
         && let Some(_idle) = idle_lock(directory)?
-        && (expired(lease, idle_seconds) || !workers.ready(settings, lease))
+        && (pending(lease) || expired(lease, idle_seconds) || !workers.ready(settings, lease))
     {
-        if expired(lease, idle_seconds) && lease["logs_pending"] != false {
+        if !pending(lease) && expired(lease, idle_seconds) && lease["logs_pending"] != false {
             archive_logs(settings, base, lease);
         }
         workers.remove(settings, directory, lease)?;
@@ -652,7 +694,7 @@ fn session(
     }
     let mut lease = match current {
         Some(lease) => lease,
-        None => workers.provision(settings, target, ttl, owner)?,
+        None => workers.provision(settings, directory, target, ttl, owner)?,
     };
     lease["last_use"] = json!(now());
     save(directory, &lease)?;
@@ -724,6 +766,11 @@ fn reap_one(
     if let Some(mut lease) = load(directory)?
         && let Some(_idle) = idle_lock(directory)?
     {
+        if pending(&lease) {
+            // Its creator died holding the state lock: delete the worker, if
+            // it got that far.
+            return remove(settings, directory, &lease);
+        }
         let archived = lease["logs_pending"] != false && archive_logs(settings, base, &lease);
         if expired(&lease, idle_seconds) {
             remove(settings, directory, &lease)?;
@@ -811,6 +858,29 @@ mod tests {
         assert!(client_preface(b"192.0.2.1 shell:sh\n".as_slice()).is_err());
         assert!(client_preface(b"192.0.2.1 profile:a b\n".as_slice()).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_pending_lease_survives_a_round_trip_and_expires_with_the_ttl() -> io::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("rworker-pending-lease-{}", std::process::id()));
+        fs::create_dir_all(&directory)?;
+        let lease = pending_lease("example-abcdef12", "alice@host", "standard", 3600);
+        save(&directory, &lease)?;
+        let loaded = load(&directory)?.expect("saved lease");
+        assert!(pending(&loaded));
+        assert_eq!(loaded["name"], "example-abcdef12");
+        assert_eq!(loaded["owner"], "alice@host");
+        // The real lease replaces it, and is no longer pending.
+        save(
+            &directory,
+            &json!({"name": "example-abcdef12", "ip": "192.0.2.1"}),
+        )?;
+        assert!(!pending(&load(&directory)?.unwrap()));
+        assert!(loaded["expires_at"].as_u64().unwrap() > now() + 3600);
+        // Never counted as connectable or idle-protected: it names no address.
+        assert!(connection(&loaded).is_err());
+        fs::remove_dir_all(&directory)
     }
 
     #[test]
@@ -969,6 +1039,7 @@ mod session_tests {
         fn provision(
             &self,
             _: &Value,
+            _: &Path,
             _: &Target,
             _: &str,
             owner: &str,
@@ -1108,6 +1179,20 @@ mod session_tests {
         assert!(dirs.lease().is_none());
         // The state lock is free for the next session.
         assert!(workers.free("state.lock"));
+    }
+
+    #[test]
+    fn a_pending_lease_of_a_dead_session_is_cleaned_up_without_probing_it() {
+        let dirs = Dirs::new();
+        // What a gateway that died in `up` left behind, under the state lock.
+        dirs.save(&pending_lease("adhoc-dead", "alice", "standard", 3600));
+        let workers = FakeWorkers::new(&dirs);
+        assert_eq!(run(&dirs, &workers), Ok(7));
+        // Removed by name, never probed as if it were a worker, then replaced.
+        assert_eq!(workers.calls(), ["remove", "provision", "serve"]);
+        let lease = dirs.lease().unwrap();
+        assert_eq!(lease["name"], "adhoc-1");
+        assert!(!pending(&lease));
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- A control request whose client went away, or that was stopped, now cleans up after itself: the controller sends it SIGTERM and waits up to 20 seconds before it kills it, `rworker server ... up` deletes the half-created worker and exits, and the builder gateway records a pending lease before creating a worker, so a gateway that dies mid-creation no longer leaves an orphan (the next session or the reaper deletes it). A client whose SSH session ends is noticed too.
+
 - The controller's systemd units now run sandboxed (no privileges or capabilities, read-only system and home, private `/tmp` and `/dev`, restricted system calls), as do the worker image's boot units. List the `stateDir` of your settings files in the new `services.rworker.hardening.readWritePaths`; `hardening.enable = false` switches the sandbox off. A VM check boots the units and compares their `systemd-analyze security` scores.
 
 - The web console follows the controller over one WebSocket of typed messages (inventory, jobs, events, worker creations, heartbeat) instead of several timers and a polling fallback. When the connection drops or comes back it shows "Reconnecting…" and catches up with the ETagged endpoints; an idle console makes no requests. Its sign-in, 60-second watchdog and reconnect backoff are unchanged.

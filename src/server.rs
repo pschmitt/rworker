@@ -180,7 +180,7 @@ pub fn run(ctx: &crate::ctx::Ctx, args: &[String]) -> R {
         let response = if let Some((forge, command)) = github_leases::action(action) {
             github_leases::run(&settings, forge, command, rest)?
         } else if let Some(args) = up {
-            up::up(&settings, args)?
+            up::trapped(&settings, args)?
         } else if let Some(edit) = &edit
             && action == "niks3-token"
             && let Some((forge, suffix)) = crate::state::hosted_id(edit.name)

@@ -18,8 +18,30 @@ pub(crate) fn request(path: &str, args: &[String]) -> R {
     }
 }
 
+/// A relay run by an SSH forced command: when the SSH session ends, sshd
+/// closes our stdout, which shows as POLLERR or POLLHUP. Exit then, which
+/// closes the control socket and lets the controller stop the request.
+/// (Not stdin: an `ssh -n` client has it at EOF from the start.)
+fn exit_with_the_session() {
+    std::thread::spawn(|| {
+        loop {
+            let mut poll = libc::pollfd {
+                fd: 1,
+                events: 0,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd; the timeout bounds the wait.
+            let ready = unsafe { libc::poll(&mut poll, 1, 500) };
+            if ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                std::process::exit(128 + libc::SIGHUP);
+            }
+        }
+    });
+}
+
 fn exchange(path: &str, args: &[String]) -> io::Result<i32> {
     let mut socket = UnixStream::connect(path)?;
+    exit_with_the_session();
     serde_json::to_writer(&mut socket, args)?;
     socket.write_all(b"\n")?;
     socket.shutdown(Shutdown::Write)?;
@@ -93,6 +115,76 @@ fn client_action(args: &[String]) -> bool {
             })
         }
         [] => false,
+    }
+}
+
+/// How long a request whose client went away may take to clean up (for
+/// example `up` deleting a half-created server) before it is killed.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ask the request to stop with SIGTERM, wait for it up to `grace`, then kill
+/// it. The reader threads end when the child's pipes close.
+fn stop(child: &mut std::process::Child, grace: std::time::Duration) {
+    // SAFETY: kill only signals the process this handle still owns; it has
+    // not been waited for yet.
+    if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } != 0 {
+        let _ = child.kill();
+        return;
+    }
+    let deadline = std::time::Instant::now() + grace;
+    while std::time::Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+}
+
+/// Whether the peer of a connected Unix socket has closed it completely.
+/// A half-close (the client's `shutdown(Write)` after its request) is not
+/// that: POLLHUP only appears once both directions are shut down.
+fn client_gone(fd: std::os::fd::RawFd) -> bool {
+    let mut poll = libc::pollfd {
+        fd,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd, zero timeout.
+    let ready = unsafe { libc::poll(&mut poll, 1, 0) };
+    ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+/// Until `done`, watch the client; when it goes away, send the request
+/// SIGTERM, and SIGKILL it if it is not finished within `grace`.
+fn watch_client(
+    fd: std::os::fd::RawFd,
+    pid: libc::pid_t,
+    grace: std::time::Duration,
+    done: &std::sync::atomic::AtomicBool,
+) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let pause = std::time::Duration::from_millis(100);
+    while !done.load(SeqCst) {
+        if client_gone(fd) {
+            eprintln!("control client left; stopping its request");
+            // SAFETY: the child is reaped only after the threads finish, so
+            // the pid still names it.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            let deadline = std::time::Instant::now() + grace;
+            while std::time::Instant::now() < deadline {
+                if done.load(SeqCst) {
+                    return;
+                }
+                std::thread::sleep(pause);
+            }
+            if !done.load(SeqCst) {
+                // SAFETY: as above.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+            return;
+        }
+        std::thread::sleep(pause);
     }
 }
 
@@ -188,7 +280,13 @@ fn serve_connection(config: &str) -> io::Result<()> {
         (b'o', child.stdout.take().map(|pipe| Box::new(pipe) as _)),
         (b'e', child.stderr.take().map(|pipe| Box::new(pipe) as _)),
     ];
+    let pid = child.id() as libc::pid_t;
+    let done = std::sync::atomic::AtomicBool::new(false);
     let forwarded = std::thread::scope(|scope| {
+        // The client half-closes its write side after the request, so only a
+        // full close counts as leaving: the request then stops and cleans up
+        // instead of running on for nobody.
+        scope.spawn(|| watch_client(1, pid, STOP_GRACE, &done));
         for (tag, pipe) in pipes {
             let Some(pipe) = pipe else { continue };
             let send = send.clone();
@@ -227,8 +325,9 @@ fn serve_connection(config: &str) -> io::Result<()> {
             Ok(())
         })();
         drop(receive);
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
         if result.is_err() {
-            let _ = child.kill();
+            stop(&mut child, STOP_GRACE);
         }
         result
     });
@@ -245,7 +344,78 @@ fn serve_connection(config: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::client_action;
+    use super::{client_action, client_gone, stop, watch_client};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    fn shell(script: &str) -> std::process::Child {
+        let child = Command::new("sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Let the shell install its trap before the signal arrives.
+        std::thread::sleep(Duration::from_millis(300));
+        child
+    }
+
+    #[test]
+    fn only_a_full_close_counts_as_the_client_leaving() {
+        let (server, client) = UnixStream::pair().unwrap();
+        assert!(!client_gone(server.as_raw_fd()));
+        // What `rworker` does after sending its request.
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(
+            !client_gone(server.as_raw_fd()),
+            "half-close is not leaving"
+        );
+        drop(client);
+        assert!(client_gone(server.as_raw_fd()));
+    }
+
+    #[test]
+    fn a_vanished_client_stops_its_request_with_sigterm() {
+        let (server, client) = UnixStream::pair().unwrap();
+        let mut child = shell("trap 'exit 7' TERM; while :; do sleep 0.05; done");
+        let pid = child.id() as libc::pid_t;
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| watch_client(server.as_raw_fd(), pid, Duration::from_secs(10), &done));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "still running while the client is there"
+            );
+            drop(client);
+            let status = child.wait().unwrap();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(status.code(), Some(7), "{status:?}");
+        });
+    }
+
+    #[test]
+    fn a_request_that_handles_sigterm_gets_to_finish_its_cleanup() {
+        let mut child = shell("trap 'echo cleaned; exit 7' TERM; while :; do sleep 0.05; done");
+        let started = Instant::now();
+        stop(&mut child, Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(7), "{status:?}");
+    }
+
+    #[test]
+    fn a_request_that_ignores_sigterm_is_killed_after_the_grace_period() {
+        let mut child = shell("trap '' TERM; while :; do sleep 0.05; done");
+        let started = Instant::now();
+        stop(&mut child, Duration::from_millis(400));
+        let status = child.wait().unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
+    }
 
     fn allowed(args: &[&str]) -> bool {
         client_action(
