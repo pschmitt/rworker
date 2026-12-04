@@ -1,5 +1,7 @@
 """Connect a Home Assistant entry to an rworker controller."""
 
+import ipaddress
+
 import voluptuous as vol
 from aiohttp import ClientError, ClientResponseError
 from homeassistant import config_entries
@@ -13,6 +15,19 @@ from homeassistant.helpers.selector import (
 from yarl import URL
 
 from .api import Controller
+
+
+class InsecureUrl(ValueError):
+    """The URL would send the bearer token over plain HTTP."""
+
+
+def _is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class RworkerConfigFlow(config_entries.ConfigFlow, domain="rworker"):
@@ -36,12 +51,16 @@ class RworkerConfigFlow(config_entries.ConfigFlow, domain="rworker"):
                     or supplied.path != "/"
                 ):
                     raise ValueError
+                if supplied.scheme == "http" and not _is_loopback(supplied.host):
+                    raise InsecureUrl
                 token = user_input[CONF_TOKEN].strip()
                 await self.async_set_unique_id(str(url))
                 self._abort_if_unique_id_configured()
                 await Controller(
                     async_get_clientsession(self.hass), str(url).rstrip("/"), token
                 ).probe()
+            except InsecureUrl:
+                errors["base"] = "insecure_url"
             except ClientResponseError as err:
                 errors["base"] = (
                     "invalid_auth" if err.status in (401, 403) else "cannot_connect"

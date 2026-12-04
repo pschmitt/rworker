@@ -86,6 +86,8 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- The Home Assistant integration refuses a plain `http://` controller URL (except for localhost), because every request carries the bearer token.
+
 - The Home Assistant integration logs a warning when the first connection to the controller fails, and a controller that keeps dropping the connection is retried with a growing delay instead of once a second.
 
 - `rworker ls --no-icons` is listed in the help and completes in Bash and Zsh; the duplicate `interval` value set in the command spec is merged.

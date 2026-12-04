@@ -17,7 +17,8 @@
     },
     "error": {
       "cannot_connect": "Could not receive inventory from the controller",
-      "invalid_auth": "The controller rejected the access token"
+      "invalid_auth": "The controller rejected the access token",
+      "insecure_url": "Use an https:// URL: the access token must not be sent over plain HTTP (only localhost may use http://)"
     },
     "abort": {
       "already_configured": "This controller is already configured",

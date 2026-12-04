@@ -17,7 +17,9 @@ bearer token directly. Set the proxy request timeout to at least the duration of
 the longest action you intend to run.
 
 In Home Assistant, add **rworker** under **Settings → Devices & services**.
-Enter the controller base URL and its access token. The token grants worker
+Enter the controller base URL and its access token. The URL must use `https://`
+because every request carries the token; only `localhost` accepts `http://`.
+The token grants worker
 management and command execution on workers. Store it like an admin credential.
 
 ## Updating
