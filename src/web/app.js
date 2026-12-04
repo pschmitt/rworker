@@ -55,6 +55,12 @@ const state = {
 let stream;
 // True while the update socket is open: only then is polling unnecessary.
 let streamLive = false;
+// When a socket last delivered anything, heartbeats included. Browsers cannot
+// see ping frames, so the servers send a message at least every 20 s and a
+// socket silent for 60 s is treated as dead.
+let streamSeen = 0;
+let logSeen = 0;
+const socketSilence = 60000;
 // The last workers answer and its ETag, for If-None-Match.
 let workersCache = null;
 let logSocket;
@@ -2372,13 +2378,17 @@ function followLogs(path) {
   const decoder = new TextDecoder();
   let buffer = "";
   let opened = false;
-  socket.onopen = () => { opened = true; if (state.token) socket.send(state.token); };
+  logSeen = Date.now();
+  socket.onopen = () => { opened = true; logSeen = Date.now(); if (state.token) socket.send(state.token); };
   socket.onmessage = ({data}) => {
     if (logSocket !== socket) return;
+    logSeen = Date.now();
     logBackoff = 2000;
     let delta = null;
     if (typeof data === "string") {
-      buffer = JSON.parse(data).snapshot;
+      const message = JSON.parse(data);
+      if (message.heartbeat) return;
+      buffer = message.snapshot;
       liveIndicator("Cached");
     } else {
       const joined = buffer + decoder.decode(data, {stream: true});
@@ -3391,14 +3401,17 @@ function followInventory() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(url);
   stream = socket;
+  streamSeen = Date.now();
   socket.onopen = () => {
     if (state.token) socket.send(state.token);
     streamLive = true;
+    streamSeen = Date.now();
     // Catch up on what changed while the socket was down.
     refresh();
     refreshJobs();
   };
   socket.onmessage = ({data}) => {
+    streamSeen = Date.now();
     inventoryBackoff = 2000;
     if (data === "updated" && (state.view === "workers" || state.view === "jobs")) refresh();
     if (data === "jobs") refreshJobs();
@@ -3416,6 +3429,20 @@ function followInventory() {
     inventoryBackoff = Math.min(inventoryBackoff * 2, 30000);
   };
 }
+
+// Reconnects, with the sockets' usual backoff, when a socket has gone silent
+// (a half-open connection never reports a close).
+function dropIfSilent(socket, seen) {
+  if (!socket || Date.now() - seen <= socketSilence) return;
+  const handler = socket.onclose;
+  socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+  socket.close();
+  handler?.call(socket, { code: 1006 });
+}
+setInterval(() => {
+  dropIfSilent(stream, streamSeen);
+  dropIfSilent(logSocket, logSeen);
+}, 10000);
 
 async function openConsole(token = "", automatic = false) {
   state.token = token;

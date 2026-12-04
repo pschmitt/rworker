@@ -68,6 +68,8 @@ pub(super) async fn stream_inventory(
 ) {
     let mut source = inventory_cache::Events::new(dir);
     let mut ticks = tokio::time::interval(Duration::from_millis(250));
+    // A blank line every 5 s doubles as the heartbeat: JSON-lines readers
+    // skip it, the console ignores it, and its watchdog counts any message.
     let mut heartbeats = tokio::time::interval(Duration::from_secs(5));
     loop {
         let text = tokio::select! {

@@ -1,6 +1,5 @@
 use super::{Failure, authorized, failure, run, same_origin, worker_command};
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
@@ -17,6 +16,11 @@ use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 static STREAMS: Semaphore = Semaphore::const_new(8);
+/// A text frame sent about every 20 s while a stream is quiet. Browsers
+/// cannot see WebSocket pings, so the console's watchdog counts these. Log
+/// text only ever travels in binary frames and snapshots are JSON with a
+/// `snapshot` key, so a console cannot mistake this for either.
+const HEARTBEAT: &str = r#"{"heartbeat":true}"#;
 
 /// Close codes the console tells apart: a rejected token (retrying is
 /// pointless) and a stream that ended on its own (a finished job).
@@ -327,7 +331,7 @@ async fn stream(socket: &mut WebSocket, args: &[String]) -> End {
                     _ => return End::Closed,
                 }
             }
-            _ = ping.tick() => Message::Ping(Bytes::new()),
+            _ = ping.tick() => Message::Text(HEARTBEAT.into()),
         };
         if !matches!(
             timeout(Duration::from_secs(10), socket.send(frame)).await,
@@ -354,7 +358,7 @@ async fn cached(socket: &mut WebSocket, args: Vec<String>) {
                     let data = serde_json::json!({"snapshot": &previous[start..]}).to_string();
                     Message::Text(data.into())
                 } else {
-                    Message::Ping(Bytes::new())
+                    Message::Text(HEARTBEAT.into())
                 };
                 if !matches!(
                     timeout(Duration::from_secs(10), socket.send(frame)).await,

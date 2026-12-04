@@ -31,7 +31,8 @@ def verify_log_stream(address, origin, job, expected_opcode, expected):
                 opcode, size = response.read(2)
                 assert size < 126
                 payload = response.read(size)
-                if opcode == expected_opcode:
+                # Quiet streams send a heartbeat text frame; it is not log data.
+                if opcode == expected_opcode and payload != b'{"heartbeat":true}':
                     received += payload
             if expected_opcode == 0x81:
                 assert expected.decode() in json.loads(received)["snapshot"]
@@ -114,7 +115,7 @@ def verify(binary, root, web_enabled):
     def request(path, *args):
         response = subprocess.check_output([
             "curl", "--unix-socket", str(socket), "-si", *args, f"http://localhost{path}"
-        ], timeout=5).decode()
+        ], timeout=5).decode(errors="replace")
         return response.split("\r\n\r\n", 1)
 
     with subprocess.Popen([*command, "refresh-inventory"], env=env) as cache:
@@ -175,6 +176,16 @@ def verify(binary, root, web_enabled):
                     action = (*auth, "-H", "Content-Type: application/json", "--data", '{"action":"unknown"}')
                     assert request("/v1/ui/action", *action)[0].startswith("HTTP/1.1 403")
                     assert request("/v1/ui/action", *action, "-H", f"Origin: {origin}")[0].startswith("HTTP/1.1 400")
+                    # One strict policy for the console; only the terminal document relaxes it.
+                    assert "unsafe-inline" not in headers
+                    terminal_headers = request("/terminal")[0]
+                    assert "style-src-elem 'self' 'unsafe-inline'" in terminal_headers
+                    assert "frame-ancestors 'self'" in terminal_headers
+                    assert "content-encoding: br" in request("/assets/app.js", "-H", "Accept-Encoding: br")[0].lower()
+                    operator = ("-H", "Remote-User: operator")
+                    workers_headers = request("/v1/ui/workers", *operator)[0]
+                    workers_tag = next(line.split(": ", 1)[1] for line in workers_headers.splitlines() if line.startswith("etag:"))
+                    assert request("/v1/ui/workers", *operator, "-H", f"If-None-Match: {workers_tag}")[0].startswith("HTTP/1.1 304")
                 else:
                     assert request("/")[0].startswith("HTTP/1.1 404")
                     assert request("/assets/app.js")[0].startswith("HTTP/1.1 404")

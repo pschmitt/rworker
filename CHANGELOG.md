@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The web console reconnects its update and log streams when nothing has arrived for 60 seconds, so a half-open connection no longer leaves it silently stale; the servers send a heartbeat at least every 20 seconds (log streams) or 5 seconds (updates).
+
 - The web console's SSH terminal has a Reconnect button after a session ends or drops, and says why a session was refused (not signed in, not allowed, or too many sessions) instead of a generic connection error.
 
 - Following a long log in the web console no longer re-renders the whole 256 KB window for every chunk: new lines are appended and the oldest ones are dropped from the top.
