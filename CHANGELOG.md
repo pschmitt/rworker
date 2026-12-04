@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- The web console backs off when its update and log streams drop, shows "Ended" for a finished job instead of restarting its stream every few seconds, and asks for sign-in again when a stream rejects the token.
+
 - Locking the web console clears loaded logs and caches, the worker caches shrink with the inventory, and a failed topic edit reverts to the old topic.
 
 - The SSH terminal asks before closing a live session, can no longer be opened twice, and reports when its component did not load or the connection was refused.

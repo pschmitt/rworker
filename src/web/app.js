@@ -55,6 +55,9 @@ const state = {
 let stream;
 let logSocket;
 let logRetryAt = 0;
+// Reconnect delays double up to 30 s and start over after a message.
+let logBackoff = 2000;
+let inventoryBackoff = 2000;
 let logSearchTimer;
 let logSearchPending = false;
 let logStreamFilters = "{}";
@@ -2159,6 +2162,7 @@ function closeLogStream() {
   const socket = logSocket;
   logSocket = undefined;
   logRetryAt = 0;
+  logBackoff = 2000;
   socket?.close();
 }
 
@@ -2425,9 +2429,11 @@ function followLogs(path) {
   socket.binaryType = "arraybuffer";
   const decoder = new TextDecoder();
   let buffer = "";
-  socket.onopen = () => { if (state.token) socket.send(state.token); };
+  let opened = false;
+  socket.onopen = () => { opened = true; if (state.token) socket.send(state.token); };
   socket.onmessage = ({data}) => {
     if (logSocket !== socket) return;
+    logBackoff = 2000;
     if (typeof data === "string") {
       buffer = JSON.parse(data).snapshot;
       liveIndicator("Cached");
@@ -2437,11 +2443,22 @@ function followLogs(path) {
     }
     setLog(buffer);
   };
-  socket.onclose = () => {
+  socket.onclose = (event) => {
     if (logSocket !== socket) return;
     logSocket = undefined;
-    logRetryAt = Date.now() + 5000;
-    liveIndicator("Reconnecting…", "wait");
+    if (event.code === 4401) {
+      lock();
+      return;
+    }
+    if (event.code === 4000) {
+      // The job finished: do not respawn `logs --follow` every few seconds.
+      logRetryAt = Date.now() + 30000;
+      liveIndicator("Ended", "wait");
+      return;
+    }
+    logRetryAt = Date.now() + logBackoff;
+    logBackoff = Math.min(logBackoff * 2, 30000);
+    liveIndicator(opened ? "Reconnecting…" : "Unavailable, retrying…", "wait");
   };
 }
 
@@ -3417,14 +3434,20 @@ function followInventory() {
   stream = socket;
   socket.onopen = () => { if (state.token) socket.send(state.token); };
   socket.onmessage = ({data}) => {
+    inventoryBackoff = 2000;
     if (data === "updated" && (state.view === "workers" || state.view === "jobs")) refresh();
     if (data === "jobs") refreshJobs();
     if (data === "updated" || data === "jobs") pollEvents();
   };
-  socket.onclose = () => {
+  socket.onclose = (event) => {
     if (stream !== socket) return;
     stream = undefined;
-    setTimeout(followInventory, 5000);
+    if (event.code === 4401) {
+      lock();
+      return;
+    }
+    setTimeout(followInventory, inventoryBackoff);
+    inventoryBackoff = Math.min(inventoryBackoff * 2, 30000);
   };
 }
 

@@ -1,7 +1,7 @@
 use super::{Failure, authorized, failure, run, same_origin, worker_command};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -17,6 +17,23 @@ use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 static STREAMS: Semaphore = Semaphore::const_new(8);
+
+/// Close codes the console tells apart: a rejected token (retrying is
+/// pointless) and a stream that ended on its own (a finished job).
+pub(super) const CLOSE_UNAUTHORIZED: u16 = 4401;
+const CLOSE_ENDED: u16 = 4000;
+
+async fn close_with(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    let _ = timeout(
+        Duration::from_secs(2),
+        socket.send(Message::Close(Some(frame))),
+    )
+    .await;
+}
 
 pub(super) fn routes() -> Router<PathBuf> {
     Router::new()
@@ -197,10 +214,16 @@ fn serve(
             if check.is_err() && !authenticate(&mut socket).await {
                 return;
             }
-            if matches!(stream(&mut socket, &args).await, End::NoOutput)
-                && let Some(archive) = archive
-            {
-                cached(&mut socket, archive).await;
+            match stream(&mut socket, &args).await {
+                End::NoOutput => {
+                    if let Some(archive) = archive {
+                        cached(&mut socket, archive).await;
+                    }
+                }
+                End::Finished => {
+                    close_with(&mut socket, CLOSE_ENDED, "The log stream ended.").await
+                }
+                End::Closed => {}
             }
         })
         .into_response()
@@ -223,7 +246,11 @@ pub(super) async fn authenticate(socket: &mut WebSocket) -> bool {
     else {
         return false;
     };
-    authorize_token(&token)
+    if authorize_token(&token) {
+        return true;
+    }
+    close_with(socket, CLOSE_UNAUTHORIZED, "Not authorized.").await;
+    false
 }
 
 pub(super) fn authorize_token(token: &str) -> bool {
@@ -237,6 +264,9 @@ pub(super) fn authorize_token(token: &str) -> bool {
 
 enum End {
     NoOutput,
+    /// The process ended after writing output.
+    Finished,
+    /// The client went away or stopped reading.
     Closed,
 }
 
@@ -288,7 +318,7 @@ async fn stream(socket: &mut WebSocket, args: &[String]) -> End {
                         sent = true;
                         Message::Binary(buf[..n].to_vec().into())
                     }
-                    _ => return if sent { End::Closed } else { End::NoOutput },
+                    _ => return if sent { End::Finished } else { End::NoOutput },
                 }
             }
             message = socket.recv() => {
