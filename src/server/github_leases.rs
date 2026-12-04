@@ -344,7 +344,7 @@ pub(super) fn run(
             if command == "down" && args[1] != lease.owner {
                 return Err("Worker lease belongs to a different operator".into());
             }
-            reconcile(&dir, &mut lease, &backend, command == "down")?;
+            reconcile(&dir, &mut lease, &backend, command == "down", guard)?;
             Ok(with_provider_links(public_lease(lease), forge, config))
         }
         ("reap", []) => {
@@ -375,7 +375,9 @@ pub(super) fn run(
                     {
                         let started =
                             matches!(lease.state, LeaseState::Claimed | LeaseState::Ready);
-                        reconcile(&dir, &mut lease, &backend, false)?;
+                        // Takes the lock over: it is released while the
+                        // provider is asked.
+                        reconcile(&dir, &mut lease, &backend, false, guard)?;
                         let lookup = lease.job_id.is_none()
                             && (started
                                 || lease.workflow.as_ref().is_some_and(|workflow| {
@@ -383,7 +385,6 @@ pub(super) fn run(
                                 }));
                         // The provider's jobs API must not hold the lock needed
                         // by readiness probes, status requests, or heartbeats.
-                        drop(guard);
                         if lookup && let Some(job_id) = backend.job_id(run_id) {
                             let guard =
                                 File::open(dir.join("lock")).map_err(|error| error.to_string())?;
@@ -980,17 +981,29 @@ fn create(root: &Path, backend: &Backend<'_>, mut lease: Lease) -> Result<Value,
     Ok(public_lease(lease))
 }
 
+/// Brings the lease up to date with the provider's run. The lock is held
+/// only while the lease file changes, never across a provider call (they can
+/// take half a minute and would stall heartbeats and readiness probes), so
+/// `lease` is read again once the status is in.
 fn reconcile(
     dir: &Path,
     lease: &mut Lease,
     backend: &Backend<'_>,
     cancel: bool,
+    guard: File,
 ) -> Result<(), String> {
     if lease.state == LeaseState::Ended {
         return Ok(());
     }
     let run_id = lease.run_id.ok_or("Pipeline run ID is unknown")?;
+    drop(guard);
     let workflow = backend.status(run_id);
+    let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
+    lock(&guard)?;
+    *lease = read_lease(dir).map_err(|error| error.to_string())?;
+    if lease.state == LeaseState::Ended {
+        return Ok(());
+    }
     let cancel = cancel || lease.state == LeaseState::Cancelling || now() >= lease.expires_at;
     if !cancel && workflow.is_err() {
         return workflow.map(|_| ());
@@ -1011,6 +1024,7 @@ fn reconcile(
     } else if cancel {
         lease.state = LeaseState::Cancelling;
         write_lease(dir, lease).map_err(|error| error.to_string())?;
+        drop(guard);
         return backend.cancel(run_id);
     } else if !changed {
         return Ok(());
