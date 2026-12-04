@@ -33,6 +33,19 @@ class WorkerMcpTest(unittest.TestCase):
             spec.loader.exec_module(module)
         self.module = module
 
+    def test_names_that_look_like_options_are_refused(self):
+        module = self.module
+        with patch.object(module, "run", return_value="[]") as run:
+            with self.assertRaises(FakeToolError):
+                module.prune(names=["--all"])
+            with self.assertRaises(FakeToolError):
+                module.down("-f")
+            with self.assertRaises(FakeToolError):
+                module.sync("w", "src", "--delete")
+            run.assert_not_called()
+            module.prune(names=["adhoc-1"])
+            run.assert_called_once()
+
     def test_up_passes_profile_and_resource_overrides(self):
         module = self.module
         with patch.object(module, "run", return_value='{"name":"test"}') as run:

@@ -7,6 +7,8 @@ copy sources over, use it as a Nix builder, and delete it again.
 """
 
 import argparse
+import functools
+import inspect as pyinspect
 import json
 import os
 import signal
@@ -49,6 +51,27 @@ def run(*argv, timeout=900):
     if proc.returncode != 0:
         raise command_error(argv[0], proc.stdout, proc.stderr)
     return proc.stdout
+
+
+def positional(*params):
+    """Refuse values of PARAMS that the CLI would read as options: they are
+    passed as positional words, and a model-chosen name such as "--all"
+    would otherwise change what the command does."""
+    def decorate(func):
+        signature = pyinspect.signature(func)
+
+        @functools.wraps(func)
+        def checked(*args, **kwargs):
+            bound = signature.bind(*args, **kwargs)
+            for param in params:
+                value = bound.arguments.get(param)
+                values = value if isinstance(value, list) else [value]
+                for item in values:
+                    if isinstance(item, str) and item.startswith("-"):
+                        raise ToolError(f"Invalid {param}: {item!r} must not start with '-'")
+            return func(*args, **kwargs)
+        return checked
+    return decorate
 
 
 def command_error(action, stdout, stderr):
@@ -187,6 +210,7 @@ def up(
 
 
 @mcp.tool()
+@positional("name")
 def profiles(name: str | None = None, wide: bool = False) -> list:
     """List profiles and resources, optionally selecting a name or adding provider and image details."""
     argv = ["profiles", "--json"]
@@ -239,6 +263,7 @@ def ls(topic: str | None = None, agent: str | None = None,
 
 
 @mcp.tool()
+@positional("name")
 def inspect(name: str, boot: bool = False) -> dict:
     """Everything known about one worker: owner, creator (agent, agent id,
     PID, session, topic, cwd), expiry, grace period, max lifetime and server
@@ -250,6 +275,7 @@ def inspect(name: str, boot: bool = False) -> dict:
 
 
 @mcp.tool()
+@positional("name")
 def extend(name: str, ttl: str, niks3_token: bool = True, force: bool = False) -> dict:
     """Move a worker's expiry to now + ttl (capped at its maximum lifetime).
     A worker that has a niks3 push token gets a new one for the new expiry
@@ -264,6 +290,7 @@ def extend(name: str, ttl: str, niks3_token: bool = True, force: bool = False) -
 
 
 @mcp.tool()
+@positional("name")
 def claim(name: str, topic: str, agent_id: str, force: bool = False) -> dict:
     """Take over an ad-hoc worker you reuse for other work: replaces its
     creator info (agent, agent id, PID, session, cwd) with yours and sets the
@@ -276,6 +303,7 @@ def claim(name: str, topic: str, agent_id: str, force: bool = False) -> dict:
 
 
 @mcp.tool()
+@positional("name")
 def topic(name: str, text: str, force: bool = False) -> dict:
     """Change what an ad-hoc worker is for (the topic `ls` shows). Call it
     when you reuse a worker for different work, so `ls` stays truthful for
@@ -289,6 +317,7 @@ def topic(name: str, text: str, force: bool = False) -> dict:
 
 
 @mcp.tool()
+@positional("name")
 def setup_niks3_token(name: str, force: bool = False) -> dict:
     """(Re)issue a worker's short-lived niks3 push token for the rest of its
     lifetime: for a worker created with niks3_token=False, or to retry a
@@ -302,18 +331,21 @@ def setup_niks3_token(name: str, force: bool = False) -> dict:
 
 
 @mcp.tool()
+@positional("name")
 def setup_netbird(name: str) -> dict:
     """Start or restart an opted-in CI worker's ephemeral NetBird proxy."""
     return json.loads(run("setup", "netbird", name, "--json", timeout=330))
 
 
 @mcp.tool()
+@positional("name")
 def setup_tailscale(name: str) -> dict:
     """Start or restart an opted-in CI worker's ephemeral Tailscale proxy."""
     return json.loads(run("setup", "tailscale", name, "--json", timeout=330))
 
 
 @mcp.tool()
+@positional("name")
 def down(name: str, force: bool = False) -> dict:
     """Delete a worker and its resources. Force is required for other owners or pool workers."""
     argv = ["down", name, "--json"]
@@ -323,6 +355,7 @@ def down(name: str, force: bool = False) -> dict:
 
 
 @mcp.tool()
+@positional("names")
 def prune(names: list[str] | None = None, all: bool = False,
           dry_run: bool = False) -> list:
     """Delete several ad-hoc workers: the named ones, or else all of this
@@ -336,6 +369,7 @@ def prune(names: list[str] | None = None, all: bool = False,
 
 
 @mcp.tool()
+@positional("name")
 def exec(name: str, command: str, workdir: str | None = None,
          timeout_seconds: int = 600, topic: str | None = None) -> dict:
     """Run a registered job and wait. On timeout the job continues; use logs().
@@ -419,6 +453,7 @@ def exec_ephemeral(
 
 
 @mcp.tool()
+@positional("name", "session")
 def start(name: str, command: str, session: str | None = None,
           workdir: str | None = None, topic: str | None = None) -> str:
     """Start a registered job. Returns its ID for wait(), jobs() and logs().
@@ -440,6 +475,7 @@ def start(name: str, command: str, session: str | None = None,
 
 
 @mcp.tool()
+@positional("name")
 def jobs(name: str | None = None, structured: bool = False,
          watch_seconds: int | None = None, interval_seconds: int | None = None,
          limit: int = 10) -> str | list:
@@ -458,6 +494,7 @@ def jobs(name: str | None = None, structured: bool = False,
 
 
 @mcp.tool()
+@positional("name")
 def ps(name: str | None = None, long: bool = False) -> str:
     """Show processes for running jobs on one or all reachable workers."""
     argv = ["ps"]
@@ -469,6 +506,7 @@ def ps(name: str | None = None, long: bool = False) -> str:
 
 
 @mcp.tool()
+@positional("name", "session")
 def logs(name: str | None = None, session: str | None = None,
          lines: int = 200, cached: bool = False, redact: bool = False,
          redact_regex: str | None = None, topic: str | None = None,
@@ -520,6 +558,7 @@ def logs(name: str | None = None, session: str | None = None,
 
 
 @mcp.tool()
+@positional("name", "session")
 def wait(name: str, session: str | None = None, timeout_seconds: int = 600,
          lines: int = 40) -> dict:
     """Wait until a job ends and return its state, exit_code and last log lines.
@@ -571,6 +610,7 @@ def events(topic: str | None = None, agent: str | None = None,
 
 
 @mcp.tool()
+@positional("name", "job")
 def setup_register_log_file(name: str, job: str, log_path: str,
                             topic: str | None = None) -> str:
     """Register an existing absolute log-file path on a worker. topic: ALWAYS
@@ -581,6 +621,7 @@ def setup_register_log_file(name: str, job: str, log_path: str,
 
 
 @mcp.tool()
+@positional("name", "src", "dest")
 def sync(name: str, src: str, dest: str | None = None) -> dict:
     """rsync a local directory to the worker (mirrors with --delete; skips
     the root target/ directory, .direnv/ and result). Nested target/ directories
@@ -591,6 +632,7 @@ def sync(name: str, src: str, dest: str | None = None) -> dict:
 
 
 @mcp.tool()
+@positional("src", "dest")
 def cp(src: str, dest: str) -> dict:
     """Copy a file or directory to or from a worker using pinned SSH.
 
@@ -600,6 +642,7 @@ def cp(src: str, dest: str) -> dict:
 
 
 @mcp.tool()
+@positional("name")
 def ssh(name: str, command: str, user: str | None = None,
         identity: str | None = None, timeout_seconds: int = 600) -> dict:
     """Run a non-interactive command over pinned SSH and return its exit code and output.
@@ -625,6 +668,7 @@ def ssh(name: str, command: str, user: str | None = None,
 
 
 @mcp.tool()
+@positional("name")
 def setup_nix(
     name: str,
     cache: bool = True,
@@ -661,6 +705,7 @@ def setup_nix(
 
 
 @mcp.tool()
+@positional("name")
 def setup_nix_upload_blob(
     name: str,
     files: list[str],
@@ -680,6 +725,7 @@ def setup_nix_upload_blob(
 
 
 @mcp.tool()
+@positional("name")
 def setup_nix_builder(
     name: str = "",
     profile: str = "",

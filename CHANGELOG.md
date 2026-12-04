@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The MCP server refuses worker names, job names and paths that start with `-`, so a model cannot turn a name like `--all` into a CLI option.
+
 - `sync` accepts `--wait` after the source, and refuses to mirror into `/` or the login's home, a destination that looks like an option, or a source that does not resolve.
 
 - `exec` exits 1 when a `--fetch` fails after a successful command (with `fetch_failed` in `--json`, and `--keep-on-failure` keeps the worker), and a SIGTERM reaches the running command, so `timeout` or `kill` deletes the worker right away instead of after the command ends.
