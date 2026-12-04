@@ -191,14 +191,14 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   dialog is open.
 - [x] The Jobs view never refreshes workers, so deleted workers still offer
   SSH, extend and delete (`app.js:1563-1568`, `:3336`).
-- [ ] WebSocket reconnect problems (`app.js:2371`, `:3340`, `log_stream.rs`):
+- [x] WebSocket reconnect problems (`app.js:2371`, `:3340`, `log_stream.rs`):
   - it is a fixed 5 s retry loop that never shows the cause (auth, busy,
     job ended);
   - a finished job respawns `logs --follow` every 5 s forever;
   - there is no heartbeat watchdog.
   - Fix: add close codes (4401, 4503, ended) and backoff, and stop for
     finished jobs and retired workers.
-- [ ] The SSH terminal is killed by ✕ or Esc without confirmation, has no
+- [x] The SSH terminal is killed by ✕ or Esc without confirmation, has no
   reconnect, gives a vague error for 503/403, and fails silently when xterm
   did not load (`app.js:2007-2090`). Add a `cancel` handler on the dialog and
   guard `openTerminal` against re-entry.
@@ -207,7 +207,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   (`app.js:143-166`). Add an AbortController.
 - [x] Every validation error is "Invalid request." (`web.rs:23`, `:333`).
   Return per-field messages and mirror the name regex client-side.
-- [ ] Log rendering becomes O(buffer) per chunk once the 256 KB window is
+- [x] Log rendering becomes O(buffer) per chunk once the 256 KB window is
   full. The filter re-renders on every keystroke with no debounce
   (`app.js:2207-2248`, `:2298`, `:2366`).
 - [x] "Download log" and "Copy log" only give the tail, without saying so
@@ -217,10 +217,10 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   (`app.js:2805-2822`).
 - [x] Nested interactive controls in event rows: a `role=button` div
   contains a `<button>` (`app.js:1113-1124`).
-- [ ] Workers are polled every 5 s despite the push channel, and the response
+- [x] Workers are polled every 5 s despite the push channel, and the response
   has no ETag (`app.js:3447`, `web.rs:253` `no-store`). Reuse the
   `/v1/workers` ETag logic, and poll only as a fallback.
-- [ ] Assets are served `no-cache` with no ETag and no compression, about
+- [x] Assets are served `no-cache` with no ETag and no compression, about
   740 KB per load including 489 KB of xterm.js (`web.rs:235-251`). Add asset
   hashes or ETags, a `CompressionLayer`, and lazy-load xterm.
 - [x] Search runs `JSON.stringify(row)` per row per keystroke with no
@@ -380,7 +380,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   - `eventKind` crashes on events without a `kind`;
   - `rowCache` and `tableCache` are never pruned;
   - a failed topic edit is not rolled back.
-- [ ] Tighten the CSP: drop `style-src-elem 'unsafe-inline'` with a nonce or
+- [x] Tighten the CSP: drop `style-src-elem 'unsafe-inline'` with a nonce or
   hash, and set the security headers in one layer.
 - [x] Server odds and ends:
   - `github_agent_api.rs:136` doesn't unlink a stale socket before bind;
