@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod key_tests;
 mod keys;
 mod messages;
 mod mouse;
@@ -1028,7 +1030,7 @@ mod tests {
         Worker::from(&serde_json::json!({"name": name, "status": status}), "me")
     }
 
-    fn log_view(worker: &str) -> TextView {
+    pub(super) fn log_view(worker: &str) -> TextView {
         TextView {
             title: format!("logs · {worker}"),
             worker: Some(worker.into()),
