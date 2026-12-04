@@ -1127,6 +1127,9 @@ pub(super) fn user_data(cfg: &Value) -> Result<serde_json::Map<String, Value>, S
 }
 
 #[cfg(test)]
+mod reconcile_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

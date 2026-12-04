@@ -1,5 +1,7 @@
 mod autoscale;
 pub(crate) mod builder_gateway;
+#[cfg(test)]
+mod fake;
 mod github;
 mod github_agent_api;
 mod github_leases;
