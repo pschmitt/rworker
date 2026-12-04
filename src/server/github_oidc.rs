@@ -119,12 +119,24 @@ fn signed_claims<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&decode(payload)?).map_err(|_| invalid)
 }
 
+/// Age after which cached signing keys are refreshed, and how long they are
+/// still served while GitHub cannot be reached (rotated keys overlap for
+/// days).
+#[cfg(not(test))]
+const KEYS_FRESH: u64 = 3600;
+#[cfg(not(test))]
+const KEYS_STALE: u64 = 86_400;
+#[cfg(test)]
+const KEYS_FRESH: u64 = 2;
+#[cfg(test)]
+const KEYS_STALE: u64 = 10;
+
 fn key_for(cache: &Mutex<Cache>, jwks_url: &str, kid: &str) -> Result<Jwk, &'static str> {
-    let mut cache = cache.lock().map_err(|_| "GitHub key cache unavailable")?;
-    let lookup = |cache: &Cache| {
+    let unavailable = "GitHub key cache unavailable";
+    let find = |cache: &Cache, max_age: u64| {
         cache
             .fetched
-            .filter(|time| time.elapsed() < Duration::from_secs(3600))
+            .filter(|time| time.elapsed() < Duration::from_secs(max_age))
             .and_then(|_| {
                 cache
                     .keys
@@ -133,22 +145,37 @@ fn key_for(cache: &Mutex<Cache>, jwks_url: &str, kid: &str) -> Result<Jwk, &'sta
             })
             .cloned()
     };
-    if let Some(key) = lookup(&cache) {
-        return Ok(key);
-    }
-    if cache
-        .attempted
-        .is_some_and(|time| time.elapsed() < Duration::from_secs(60))
+    let stale = |cache: &Cache| find(cache, KEYS_STALE).ok_or("Unknown GitHub signing key");
     {
-        return Err("Unknown GitHub signing key");
+        let mut cache = cache.lock().map_err(|_| unavailable)?;
+        if let Some(key) = find(&cache, KEYS_FRESH) {
+            return Ok(key);
+        }
+        if cache
+            .attempted
+            .is_some_and(|time| time.elapsed() < Duration::from_secs(60))
+        {
+            return stale(&cache);
+        }
+        cache.attempted = Some(Instant::now());
     }
-    cache.attempted = Some(Instant::now());
-    let response = super::http::json_request("GET", jwks_url, &[], None)
-        .map_err(|_| "Fetch GitHub signing keys")?;
-    cache.keys = serde_json::from_value(response["keys"].clone())
-        .map_err(|_| "Invalid GitHub signing keys")?;
-    cache.fetched = Some(Instant::now());
-    lookup(&cache).ok_or("Unknown GitHub signing key")
+    // Fetch without the lock, so a slow GitHub does not hold up claims
+    // whose key is cached.
+    let fetched = super::http::json_request("GET", jwks_url, &[], None)
+        .map_err(|_| "Fetch GitHub signing keys")
+        .and_then(|response| {
+            serde_json::from_value::<Vec<Jwk>>(response["keys"].clone())
+                .map_err(|_| "Invalid GitHub signing keys")
+        });
+    let mut cache = cache.lock().map_err(|_| unavailable)?;
+    match fetched {
+        Ok(keys) => {
+            cache.keys = keys;
+            cache.fetched = Some(Instant::now());
+            find(&cache, KEYS_FRESH).ok_or("Unknown GitHub signing key")
+        }
+        Err(error) => stale(&cache).map_err(|_| error),
+    }
 }
 
 #[derive(Deserialize)]
@@ -230,4 +257,32 @@ pub(super) fn verify_gitlab(
         .or_else(|| claims.job_id.as_str()?.parse().ok())
         .filter(|id| *id != 0);
     Ok((id(&claims.pipeline_id)?, job))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cache, Jwk, key_for};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    fn cache(fetched_ago: u64) -> Mutex<Cache> {
+        Mutex::new(Cache {
+            keys: vec![Jwk {
+                kid: "k1".into(),
+                kty: "RSA".into(),
+                n: String::new(),
+                e: String::new(),
+            }],
+            fetched: Instant::now().checked_sub(Duration::from_secs(fetched_ago)),
+            // A fetch just failed: no network is tried.
+            attempted: Some(Instant::now()),
+        })
+    }
+
+    #[test]
+    fn stale_keys_are_served_while_github_cannot_be_reached() {
+        assert!(key_for(&cache(5), "https://invalid.invalid", "k1").is_ok());
+        assert!(key_for(&cache(5), "https://invalid.invalid", "k2").is_err());
+        assert!(key_for(&cache(20), "https://invalid.invalid", "k1").is_err());
+    }
 }

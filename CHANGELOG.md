@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Runner claims keep working while GitHub's OIDC key endpoint is unreachable: cached signing keys are used for up to a day.
+
 - A CI lease whose mesh enrollment cannot be prepared stays queued and ends with its job, instead of sitting claimed with an idle runner until it expires.
 
 - Ctrl-C or SIGTERM while `up` waits for a GitHub or GitLab runner cancels the lease instead of leaving it queued until it expires.
