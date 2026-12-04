@@ -984,23 +984,69 @@ fn draw_text(f: &mut Frame, area: Rect, v: &mut TextView, plain: bool) {
     draw_text_content(f, inner, v, plain);
 }
 
+/// The `k`th line shown, with the prefix trim applied.
+fn shown_line<'a>(
+    v: &'a TextView,
+    k: usize,
+    plain: bool,
+    needle: &str,
+) -> (std::borrow::Cow<'a, str>, bool) {
+    let index = if needle.is_empty() {
+        k
+    } else {
+        (v.matches.numbers[k] - v.dropped) as usize
+    };
+    shown_line_raw(v, index, plain)
+}
+
+/// Brings the cached matches of `needle` up to date: only lines that arrived
+/// since the last frame are filtered, unless the lines or the filter were
+/// replaced.
+pub(super) fn refresh_matches(v: &mut TextView, needle: &str, plain: bool) {
+    if needle.is_empty() {
+        v.matches = Default::default();
+        return;
+    }
+    let key = (v.epoch, needle.to_owned(), plain);
+    if v.matches.key.as_ref() != Some(&key) {
+        v.matches = Default::default();
+        v.matches.seen = v.dropped;
+        v.matches.key = Some(key);
+    }
+    while v.matches.numbers.front().is_some_and(|n| *n < v.dropped) {
+        v.matches.numbers.pop_front();
+    }
+    let total = v.dropped + v.lines.len() as u64;
+    let from = v.matches.seen.max(v.dropped);
+    for number in from..total {
+        let (line, _) = shown_line_raw(v, (number - v.dropped) as usize, plain);
+        if ansi::strip(&line).to_lowercase().contains(needle) {
+            v.matches.numbers.push_back(number);
+        }
+    }
+    v.matches.seen = total;
+}
+
+fn shown_line_raw(v: &TextView, index: usize, plain: bool) -> (std::borrow::Cow<'_, str>, bool) {
+    let (line, err) = &v.lines[index];
+    let line = match &v.trim {
+        Some((re, rep)) if !plain => re.replace(line, *rep),
+        _ => std::borrow::Cow::Borrowed(line.as_str()),
+    };
+    (line, *err)
+}
+
 fn draw_text_content(f: &mut Frame, inner: Rect, v: &mut TextView, plain: bool) {
     let height = inner.height as usize;
     v.height = height;
     let needle = v.filter.to_lowercase();
-    let shown: Vec<_> = v
-        .lines
-        .iter()
-        .map(|(line, err)| {
-            let line = match &v.trim {
-                Some((re, rep)) if !plain => re.replace(line, *rep),
-                _ => std::borrow::Cow::Borrowed(line.as_str()),
-            };
-            (line, *err)
-        })
-        .filter(|(l, _)| needle.is_empty() || ansi::strip(l).to_lowercase().contains(&needle))
-        .collect();
-    if shown.is_empty() {
+    refresh_matches(v, &needle, plain);
+    let count = if needle.is_empty() {
+        v.lines.len()
+    } else {
+        v.matches.numbers.len()
+    };
+    if count == 0 {
         if plain {
             return;
         }
@@ -1030,24 +1076,24 @@ fn draw_text_content(f: &mut Frame, inner: Rect, v: &mut TextView, plain: bool) 
     // The first line to show: following keeps the last lines in view.
     let max_top = {
         let mut used = 0;
-        let mut i = shown.len();
-        while i > 0 && used + rows_of(&shown[i - 1].0) <= height {
-            used += rows_of(&shown[i - 1].0);
+        let mut i = count;
+        while i > 0 && used + rows_of(&shown_line(v, i - 1, plain, &needle).0) <= height {
+            used += rows_of(&shown_line(v, i - 1, plain, &needle).0);
             i -= 1;
         }
-        i.min(shown.len() - 1)
+        i.min(count - 1)
     };
     if v.follow {
         v.top = max_top;
     } else {
         v.top = v.top.min(max_top);
     }
-    let lines: Vec<Line> = shown[v.top..]
-        .iter()
+    let lines: Vec<Line> = (v.top..count)
         .take(height)
-        .map(|(l, err)| {
-            let line = ansi::line(l);
-            if *err && !l.contains('\x1b') {
+        .map(|k| {
+            let (l, err) = shown_line(v, k, plain, &needle);
+            let line = ansi::line(&l);
+            if err && !l.contains('\x1b') {
                 line.patch_style(Style::new().fg(Color::Gray).add_modifier(Modifier::ITALIC))
             } else {
                 line

@@ -181,9 +181,40 @@ pub struct TextView {
     pub(super) trim: Option<(regex::Regex, &'static str)>,
     seeded: bool,
     has_live_output: bool,
+    /// Lines dropped from the front so far: line `i` of `lines` is number
+    /// `dropped + i` overall.
+    pub(super) dropped: u64,
+    /// Bumped when the lines change other than by appending or dropping the
+    /// oldest, which invalidates the filter cache.
+    pub(super) epoch: u64,
+    pub(super) matches: FilterCache,
+}
+
+/// The lines matching the filter, by overall line number, kept between
+/// frames and extended as lines arrive.
+#[derive(Default)]
+pub(super) struct FilterCache {
+    pub(super) key: Option<(u64, String, bool)>,
+    /// Overall number of lines looked at.
+    pub(super) seen: u64,
+    pub(super) numbers: VecDeque<u64>,
 }
 
 impl TextView {
+    fn push_line(&mut self, text: String, err: bool) {
+        self.lines.push_back((text, err));
+        if self.lines.len() > MAX_LINES {
+            self.lines.pop_front();
+            self.dropped += 1;
+            self.top = self.top.saturating_sub(1);
+        }
+    }
+
+    fn clear_lines(&mut self) {
+        self.lines.clear();
+        self.epoch += 1;
+    }
+
     fn scroll(&mut self, delta: isize) {
         if delta < 0 {
             self.follow = false;
@@ -445,12 +476,14 @@ impl App {
             trim: log_prefix(&args),
             seeded: false,
             has_live_output: false,
+            dropped: 0,
+            epoch: 0,
+            matches: FilterCache::default(),
         };
         match Stream::spawn(id, &args, &self.tx) {
             Ok(s) => view.stream = Some(s),
             Err(e) => {
-                view.lines
-                    .push_back((format!("could not start: {e}"), true));
+                view.push_line(format!("could not start: {e}"), true);
                 view.exit = Some(None);
             }
         }
@@ -643,9 +676,8 @@ impl App {
         }
         self.preview_retry = None;
         if !view.has_live_output {
-            view.lines.clear();
-            view.lines
-                .push_back((format!("waiting for {worker}; retrying…"), false));
+            view.clear_lines();
+            view.push_line(format!("waiting for {worker}; retrying…"), false);
         }
         view.exit = None;
         match Stream::spawn(view.id, &self.preview_args, &self.tx) {
@@ -843,17 +875,13 @@ impl App {
                 if let Some(v) = self.text_view(id) {
                     if !err {
                         if v.seeded {
-                            v.lines.clear();
+                            v.clear_lines();
                             v.top = 0;
                             v.seeded = false;
                         }
                         v.has_live_output = true;
                     }
-                    v.lines.push_back((text, err));
-                    if v.lines.len() > MAX_LINES {
-                        v.lines.pop_front();
-                        v.top = v.top.saturating_sub(1);
-                    }
+                    v.push_line(text, err);
                 }
             }
             Msg::Exit { id } => {
@@ -905,6 +933,8 @@ impl App {
                         while view.lines.len() > MAX_LINES {
                             view.lines.pop_front();
                         }
+                        // Lines went in at the front: the filter cache is stale.
+                        view.epoch += 1;
                         view.seeded = true;
                     }
                 }
@@ -1606,7 +1636,7 @@ impl App {
             KeyCode::Char('W') => self.show_workers(),
             KeyCode::Char('w') => v.wrap = !v.wrap,
             KeyCode::Char('c') => {
-                v.lines.clear();
+                v.clear_lines();
                 v.top = 0;
             }
             KeyCode::Char('/') => {
@@ -2159,7 +2189,35 @@ mod tests {
             trim: None,
             seeded: false,
             has_live_output: false,
+            dropped: 0,
+            epoch: 0,
+            matches: FilterCache::default(),
         }
+    }
+
+    #[test]
+    fn filter_cache_follows_appended_dropped_and_cleared_lines() {
+        let numbers = |v: &TextView| -> Vec<u64> { v.matches.numbers.iter().copied().collect() };
+        let mut v = log_view("w");
+        for text in ["a one", "b", "c one"] {
+            v.push_line(text.into(), false);
+        }
+        super::super::ui::refresh_matches(&mut v, "one", true);
+        assert_eq!(numbers(&v), [0, 2]);
+        v.push_line("d one".into(), false);
+        super::super::ui::refresh_matches(&mut v, "one", true);
+        assert_eq!(numbers(&v), [0, 2, 3]);
+        v.lines.pop_front();
+        v.dropped += 1;
+        v.push_line("e".into(), false);
+        super::super::ui::refresh_matches(&mut v, "one", true);
+        assert_eq!(numbers(&v), [2, 3]);
+        super::super::ui::refresh_matches(&mut v, "e", true);
+        assert_eq!(numbers(&v), [2, 3, 4]);
+        v.clear_lines();
+        v.push_line("x one".into(), false);
+        super::super::ui::refresh_matches(&mut v, "e", true);
+        assert_eq!(numbers(&v), [1]);
     }
 
     #[test]
