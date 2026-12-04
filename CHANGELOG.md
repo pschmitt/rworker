@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- A CI lease whose mesh enrollment cannot be prepared stays queued and ends with its job, instead of sitting claimed with an idle runner until it expires.
+
 - Ctrl-C or SIGTERM while `up` waits for a GitHub or GitLab runner cancels the lease instead of leaving it queued until it expires.
 
 - After losing contact while creating a worker (a proxy timeout or a dropped connection), the web console says the worker may still appear and refreshes the list instead of offering a retry that would create a second one.

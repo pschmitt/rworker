@@ -495,13 +495,16 @@ pub(super) fn claim(
     lease.mesh_setup_supported = capabilities
         .iter()
         .any(|capability| capability == "mesh-setup-v1");
-    write_lease(&dir, &lease).map_err(|error| error.to_string())?;
     let mut assignment = json!({
         "token": token, "expires_at": lease.expires_at, "public_key": lease.public_key,
     });
+    // Mint the mesh keys before recording the claim: a lease saved as
+    // claimed whose assignment never reached the runner could not be
+    // claimed again and idled until it expired.
     if let Some(mesh) = mesh_assignment(settings, config, forge, &lease, None)? {
         assignment["mesh"] = mesh;
     }
+    write_lease(&dir, &lease).map_err(|error| error.to_string())?;
     Ok(assignment)
 }
 
