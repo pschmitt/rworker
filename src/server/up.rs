@@ -67,7 +67,14 @@ impl<'a> Args<'a> {
                 }
                 "--owner" => parsed.owner = Some(value),
                 "--meta" => parsed.pairs.push(value.into()),
-                "--ssh-key" if !value.trim().is_empty() => parsed.keys.push(value.trim()),
+                "--ssh-key" if !value.trim().is_empty() => {
+                    // The keys become the worker login's authorized_keys:
+                    // refuse options and extra lines from raw socket clients.
+                    if !super::worker_ssh::valid_extra_public_key(value.trim()) {
+                        return Err("--ssh-key: expected an Ed25519 or RSA SSH public key".into());
+                    }
+                    parsed.keys.push(value.trim())
+                }
                 "--netbird-group" => parsed.netbird_groups.push(value),
                 "--tailscale-tag" => parsed.tailscale_tags.push(value),
                 _ => {}
@@ -501,5 +508,26 @@ mod boot_diagnostics_tests {
         assert!(secret_line("Using token=deadbeef"));
         assert!(secret_line("-----BEGIN OPENSSH PRIVATE KEY-----"));
         assert!(!secret_line("[  OK  ] Started NetBird."));
+    }
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::Args;
+
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB me";
+
+    fn parse(key: &str) -> Result<usize, String> {
+        let args = vec![format!("--ssh-key={key}")];
+        Args::parse(&args).map(|args| args.keys.len())
+    }
+
+    #[test]
+    fn ssh_keys_are_validated_on_the_server() {
+        assert_eq!(parse(KEY), Ok(1));
+        assert!(parse(&format!("command=\"sh\" {KEY}")).is_err());
+        assert!(parse(&format!("{KEY}\nssh-ed25519 YWJj")).is_err());
+        assert!(parse("fake-ssh").is_err());
     }
 }

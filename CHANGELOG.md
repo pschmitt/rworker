@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The controller validates `up --ssh-key` itself instead of trusting the client, so key options or extra lines cannot reach the worker's authorized_keys.
+
 - The pool autoscaler no longer gets stuck on broken workers. An adopted worker that cannot be recovered within three boot timeouts, or whose server is in ERROR, is deleted instead of blocking scale-up forever. A ready worker that fails its SSH probe for `unreachableSeconds` (default 30 minutes) is deleted instead of being kept as busy past its lifetime. A failing worker, metadata update, ad-hoc reap or demand source is logged and skipped instead of aborting the whole pass, and the reaper goes on with the remaining workers after one fails.
 
 - The control socket runs only client actions: `autoscale`, the reapers and the inventory and agent API daemons are refused. An autoscaler takes a lock in its state directory, so a second one for the same pool fails instead of racing the first.
