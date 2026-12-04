@@ -34,7 +34,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: pschmitt/ci-workflows/.github/workflows/nix-image.yaml@main
+    uses: pschmitt/ci-workflows/.github/workflows/nix-image.yaml@aa931612091854603a8585e312f2ec5fc4e3a9e7 # main
     with:
       image-name: ghcr.io/pschmitt/rworker-lease
       package: .#lease-image
