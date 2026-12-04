@@ -353,6 +353,22 @@ pub(super) fn run(
                     let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
                     lock(&guard)?;
                     let mut lease = read_lease(&dir).map_err(|error| error.to_string())?;
+                    // A lease whose dispatch never returned a run cannot be
+                    // reconciled with the provider: end it once it expires
+                    // instead of listing it forever. A run that did start
+                    // cannot claim it (its run ID does not match) and ends.
+                    if lease.repository == repository
+                        && lease.run_id.is_none()
+                        && matches!(
+                            lease.state,
+                            LeaseState::Dispatching | LeaseState::DispatchUnknown
+                        )
+                        && now() >= lease.expires_at
+                    {
+                        lease.state = LeaseState::Ended;
+                        write_lease(&dir, &lease).map_err(|error| error.to_string())?;
+                        return Ok(());
+                    }
                     if lease.repository == repository
                         && let Some(run_id) = lease.run_id
                         && lease.state != LeaseState::Ended

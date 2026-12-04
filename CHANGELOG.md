@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- CI leases whose dispatch never returned a run end when they expire instead of staying listed forever.
+
 - The controller counts and creates ad-hoc workers under a lock, so concurrent `up` calls no longer overshoot `adhocMax`, and accepts the optional settings `adhocFlavors` (allowed flavors) and `adhocMaxDisk` (largest disk in GiB).
 
 - Runner claims keep working while GitHub's OIDC key endpoint is unreachable: cached signing keys are used for up to a day.
