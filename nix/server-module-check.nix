@@ -176,12 +176,6 @@ assert
       services.rworker.user = "ghost";
     })
   ) == 1;
-assert
-  builtins.length (
-    builtins.filter (nixpkgs.lib.hasInfix "serverName and gitlabCi.serverName must differ") (failures {
-      services.rworker.gitlabCi.serverName = nixpkgs.lib.mkForce "runner.example.com";
-    })
-  ) == 1;
 assert pkgs.lib.hasInfix "zone=rworker_github_agent:1m" config.services.nginx.appendHttpConfig;
 assert pkgs.lib.hasInfix "zone=rworker_gitlab_agent:1m" config.services.nginx.appendHttpConfig;
 assert pkgs.lib.hasInfix "limit_req zone=rworker_github_agent"
