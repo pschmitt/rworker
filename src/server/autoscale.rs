@@ -431,6 +431,25 @@ use super::{
 };
 use serde_json::json;
 
+/// How long a worker may stay unlisted after its creation before its state
+/// entry is dropped.
+const VANISHED_GRACE: f64 = 300.0;
+
+/// How long a ready worker may fail its SSH probe before it is deleted
+/// (`unreachableSeconds`).
+const UNREACHABLE_SECONDS: u64 = 1800;
+
+/// Whether the build probe found running builds; `None` when the worker could
+/// not be asked (SSH failed or timed out).
+fn probe_busy(probe: &Result<std::process::Output, String>) -> Option<bool> {
+    let output = probe.as_ref().ok()?;
+    // 255 is ssh's own failure; 124 and 137 are `timeout`.
+    if matches!(output.status.code(), Some(255 | 124 | 137) | None) {
+        return None;
+    }
+    Some(!output.status.success() || !String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
 pub(super) fn run(cfg: &Value, once: bool) -> Result<(), String> {
     let seconds = count(cfg, "pollSeconds")?;
     let files = PoolFiles::from_settings(cfg)?;
@@ -496,8 +515,10 @@ impl Pool<'_> {
                 Err(error) => eprintln!("checking the NetBird group membership: {error}"),
             }
         }
-        if cfg["reapAdhoc"] == true {
-            super::reap_command::reap(cfg, false)?;
+        if cfg["reapAdhoc"] == true
+            && let Err(error) = super::reap_command::reap(cfg, false)
+        {
+            eprintln!("reaping ad-hoc workers: {error}");
         }
         let output = self.compute.command(&[
             "server",
@@ -536,7 +557,11 @@ impl Pool<'_> {
             .workers
             .iter()
             .filter(|(name, worker)| {
-                !servers.contains_key(name.as_str()) && worker["ready"] == true
+                // A worker that is still booting may not be listed yet
+                // right after its creation.
+                !servers.contains_key(name.as_str())
+                    && (worker["ready"] == true
+                        || now - worker["created"].as_f64().unwrap_or(now) > VANISHED_GRACE)
             })
             .map(|(name, _)| name.clone())
             .collect();
@@ -547,36 +572,27 @@ impl Pool<'_> {
             self.workers.remove(&name);
             self.publish()?;
         }
-        for (name, worker) in &self.workers {
-            if worker["ready"] != true {
-                continue;
-            }
-            let Some(&id) = servers.get(name.as_str()) else {
-                continue;
-            };
-            let id = id.to_owned();
-            let metadata = self.compute.metadata(&id)?;
-            let labels = PoolLabels::from_settings(cfg);
-            let wanted = [
-                ("host_key", json!(setting(worker, "hostKey")?)),
-                (
-                    "owner",
-                    json!(format!("{}@{}", labels.agent, setting(cfg, "netbirdSelf")?)),
-                ),
-                ("nixbot-worker", json!(labels.kind)),
-                (pools::POOL_KEY, json!(pools::own_pool(cfg))),
-                ("agent", json!(labels.agent)),
-                ("topic", json!(labels.topic)),
-            ]
-            .into_iter()
-            .filter(|(key, value)| metadata.get(*key) != Some(value))
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect::<serde_json::Map<_, _>>();
-            if !wanted.is_empty() {
-                self.compute.set_metadata(&id, wanted)?;
+        let ready_workers: Vec<_> = self
+            .workers
+            .iter()
+            .filter(|(_, worker)| worker["ready"] == true)
+            .filter_map(|(name, worker)| {
+                let id = servers.get(name.as_str())?;
+                Some((name.clone(), worker.clone(), (*id).to_owned()))
+            })
+            .collect();
+        for (name, worker, id) in ready_workers {
+            if let Err(error) = self.sync_metadata(&worker, &id) {
+                eprintln!("updating the metadata of {name}: {error}");
             }
         }
-        let demand = Demand::from_settings(cfg)?;
+        let demand = match Demand::from_settings(cfg) {
+            Ok(demand) => Some(demand),
+            Err(error) => {
+                eprintln!("demand unknown, not scaling: {error}");
+                None
+            }
+        };
         let active = self
             .workers
             .values()
@@ -587,27 +603,40 @@ impl Pool<'_> {
             .values()
             .filter(|worker| worker["ready"] == true && worker["draining"] != true)
             .count();
-        let booting = self.workers.values().any(|worker| worker["ready"] != true);
+        // An adopted worker being recovered is not capacity on its way.
+        let booting = self
+            .workers
+            .values()
+            .any(|worker| worker["ready"] != true && worker["recovering"] != true);
         let slots = self.files.static_slots(count(cfg, "localMaxJobs")?)?
             + count(cfg, "maxJobs")? * ready as u64;
-        let queued = demand.queued(slots);
+        let queued = demand.as_ref().map(|demand| demand.queued(slots));
         let minimum = count(cfg, "minWorkers")? as usize;
         let idle_scale_down = cfg["demand"]["source"] == "circus";
         let mut idle_drain_budget = active.saturating_sub(minimum);
         let names: Vec<_> = self.workers.keys().cloned().collect();
         for name in names {
             let mut worker = self.workers[&name].clone();
-            if self.reconcile_worker(
+            let kept = self.reconcile_worker(
                 &name,
                 &mut worker,
                 now,
                 if idle_scale_down {
                     idle_drain_budget > 0
                 } else {
-                    queued == 0 && active > minimum
+                    queued == Some(0) && active > minimum
                 },
-                (!idle_scale_down && queued > 0) || active < minimum,
-            )? {
+                (!idle_scale_down && queued.is_some_and(|queued| queued > 0)) || active < minimum,
+            );
+            // One worker's failure must not hold up the rest of the pool.
+            let kept = match kept {
+                Ok(kept) => kept,
+                Err(error) => {
+                    eprintln!("reconciling {name}: {error}");
+                    continue;
+                }
+            };
+            if kept {
                 if idle_scale_down
                     && self.workers[&name]["draining"] != true
                     && worker["draining"] == true
@@ -628,9 +657,10 @@ impl Pool<'_> {
             sustained_seconds: count(cfg, "scaleUpAfter")? as f64,
         };
         // A draining worker still occupies cloud quota until it is removed.
-        if self
-            .scale
-            .decide(&capacity, now, queued, active, self.workers.len(), booting)
+        if let (Some(demand), Some(queued)) = (&demand, queued)
+            && self
+                .scale
+                .decide(&capacity, now, queued, active, self.workers.len(), booting)
         {
             eprintln!(
                 "demand: {queued} queued ({} pending, {} building, {slots} slots)",
@@ -640,6 +670,32 @@ impl Pool<'_> {
                 eprintln!("not scaling up: {error}");
             }
             self.scale.attempted(now);
+        }
+        Ok(())
+    }
+
+    /// Bring a ready worker's OpenStack metadata back to what the pool sets.
+    fn sync_metadata(&mut self, worker: &Value, id: &String) -> Result<(), String> {
+        let cfg = self.cfg;
+        let metadata = self.compute.metadata(id)?;
+        let labels = PoolLabels::from_settings(cfg);
+        let wanted = [
+            ("host_key", json!(setting(worker, "hostKey")?)),
+            (
+                "owner",
+                json!(format!("{}@{}", labels.agent, setting(cfg, "netbirdSelf")?)),
+            ),
+            ("nixbot-worker", json!(labels.kind)),
+            (pools::POOL_KEY, json!(pools::own_pool(cfg))),
+            ("agent", json!(labels.agent)),
+            ("topic", json!(labels.topic)),
+        ]
+        .into_iter()
+        .filter(|(key, value)| metadata.get(*key) != Some(value))
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect::<serde_json::Map<_, _>>();
+        if !wanted.is_empty() {
+            self.compute.set_metadata(id, wanted)?;
         }
         Ok(())
     }
@@ -700,21 +756,26 @@ impl Pool<'_> {
         let id = setting(worker, "id")?.to_owned();
         if worker["ready"] != true {
             let recovering = worker["recovering"] == true;
+            // An adopted worker gets longer to announce its host key; one
+            // that never does cannot be used safely and only holds a slot.
+            let limit = count(cfg, "bootTimeout")? as f64 * if recovering { 3.0 } else { 1.0 };
             let timed_out = now
                 - worker["created"]
                     .as_f64()
                     .ok_or("Missing worker creation time")?
-                > count(cfg, "bootTimeout")? as f64;
-            if !recovering && timed_out {
+                > limit;
+            if timed_out {
                 eprintln!("{}", up::boot_diagnostics(cfg, &self.compute, &id, name));
-                self.remove(name, &id, worker, "did not come up in time")?;
+                let reason = if recovering {
+                    "could not be recovered"
+                } else {
+                    "did not come up in time"
+                };
+                self.remove(name, &id, worker, reason)?;
                 return Ok(false);
             }
             match up::boot_status(cfg, &self.compute, &id, name)?.1 {
                 Boot::Waiting => {}
-                Boot::Failed if recovering => {
-                    eprintln!("cannot recover {name}: server is in ERROR state")
-                }
                 Boot::Failed => {
                     eprintln!("{}", up::boot_diagnostics(cfg, &self.compute, &id, name));
                     self.remove(name, &id, worker, "server in ERROR state")?;
@@ -783,17 +844,33 @@ impl Pool<'_> {
                 }
             }
         }
-        let busy = worker_ssh::run(
+        let probe = worker_ssh::run(
             cfg,
             ip,
             setting(worker, "hostKey")?,
             "find /nix/.rw-store/builds -mindepth 1 -maxdepth 1 -print -quit",
             None,
             30,
-        )
-        .map_or(true, |output| {
-            !output.status.success() || !String::from_utf8_lossy(&output.stdout).trim().is_empty()
-        });
+        );
+        let Some(busy) = probe_busy(&probe) else {
+            // Neither drain nor idle: nothing is known about its builds.
+            // A worker that stays unreachable is gone for good (lost peer,
+            // hung kernel) and would otherwise be kept and billed forever.
+            let since = worker["unreachableSince"].as_f64().unwrap_or(now);
+            worker["unreachableSince"] = json!(since);
+            let limit = cfg["unreachableSeconds"]
+                .as_u64()
+                .unwrap_or(UNREACHABLE_SECONDS) as f64;
+            if now - since > limit {
+                self.remove(name, &id, worker, "unreachable")?;
+                return Ok(false);
+            }
+            eprintln!("{name} does not answer SSH");
+            return Ok(true);
+        };
+        if let Some(fields) = worker.as_object_mut() {
+            fields.remove("unreachableSince");
+        }
         let circus = cfg["demand"]["source"] == "circus";
         let expired = circus && pool_worker_expired(now, worker["created"].as_f64());
         let low_disk = !busy
@@ -997,6 +1074,27 @@ pub(super) fn user_data(cfg: &Value) -> Result<serde_json::Map<String, Value>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_or_timed_out_probe_is_unreachable_not_busy() {
+        use std::os::unix::process::ExitStatusExt;
+        let output = |code: i32, stdout: &str| {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+        assert_eq!(probe_busy(&Err("no ssh".into())), None);
+        assert_eq!(probe_busy(&output(255, "")), None);
+        assert_eq!(probe_busy(&output(124, "")), None);
+        assert_eq!(probe_busy(&output(0, "")), Some(false));
+        assert_eq!(
+            probe_busy(&output(0, "/nix/.rw-store/builds/x\n")),
+            Some(true)
+        );
+        assert_eq!(probe_busy(&output(1, "")), Some(true));
+    }
 
     #[test]
     fn regular_circus_pool_does_not_adopt_legacy_qemu_workers() {

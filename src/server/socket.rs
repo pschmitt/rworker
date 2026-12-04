@@ -248,7 +248,12 @@ mod tests {
     use super::client_action;
 
     fn allowed(args: &[&str]) -> bool {
-        client_action(&args.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>())
+        client_action(
+            &args
+                .iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]

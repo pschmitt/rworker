@@ -37,8 +37,10 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
     ])?;
     let servers: Vec<Value> =
         serde_json::from_slice(&output).map_err(|_| "Invalid OpenStack server listing")?;
-    for server in servers {
-        let name = setting(&server, "Name")?;
+    // One worker's failure (a server deleted mid-pass, a delete that keeps
+    // failing) must not stop the pass for the workers listed after it.
+    let mut reap_one = |server: &Value| -> Result<(), String> {
+        let name = setting(server, "Name")?;
         // Only ever ad-hoc workers: pool workers belong to their autoscaler,
         // whatever their name says.
         let listed = server["Properties"]
@@ -46,9 +48,9 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
             .cloned()
             .unwrap_or_default();
         if pools.classify(name, &listed) != Some(Kind::Adhoc) {
-            continue;
+            return Ok(());
         }
-        let id = setting(&server, "ID")?.to_owned();
+        let id = setting(server, "ID")?.to_owned();
         let metadata = compute.metadata(&id)?;
         let number = |key| {
             metadata
@@ -84,11 +86,11 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
             )?;
             super::inventory_cache::invalidate_current();
             eprintln!("recovered the host key of {name}");
-            continue;
+            return Ok(());
         }
         let decision = policy.before_probe(&worker, now);
         if decision == BeforeProbe::Keep {
-            continue;
+            return Ok(());
         }
         let protect_in_use = cfg["reapProtectInUse"] == true;
         let active = if decision == BeforeProbe::Probe || protect_in_use {
@@ -101,7 +103,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                     Ok(active) => active,
                     Err(error) => {
                         eprintln!("keeping {name} (activity unknown: {error})");
-                        continue;
+                        return Ok(());
                     }
                 },
                 None => None,
@@ -110,11 +112,11 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
             None
         };
         let reason = match decision {
-            BeforeProbe::Keep => continue,
+            BeforeProbe::Keep => return Ok(()),
             BeforeProbe::DeleteUnready => "never became ready",
             BeforeProbe::DeleteAtMaximumLifetime => "maximum lifetime reached",
             BeforeProbe::Probe => match policy.after_probe(&worker, now, active) {
-                AfterProbe::Keep => continue,
+                AfterProbe::Keep => return Ok(()),
                 AfterProbe::DeleteExpired => "expired and idle",
                 AfterProbe::Busy {
                     record_activity,
@@ -135,7 +137,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                     if let Some(end) = renew_token_until.filter(|_| !dry_run) {
                         super::niks3::install(cfg, &mut compute, &id, name, &metadata, end as i64)?;
                     }
-                    continue;
+                    return Ok(());
                 }
             },
         };
@@ -146,7 +148,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                 "activity could not be ruled out"
             };
             eprintln!("keeping {name} ({activity})");
-            continue;
+            return Ok(());
         }
         if dry_run {
             eprintln!("would delete {name} ({reason})");
@@ -154,7 +156,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
             let current = compute.metadata(&id)?;
             if current != metadata {
                 eprintln!("keeping {name} (metadata changed during reaping)");
-                continue;
+                return Ok(());
             }
             eprintln!("deleting {name} ({reason})");
             mutations::delete(
@@ -167,6 +169,18 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                 ("reaper", reason),
             )?;
         }
+        Ok(())
+    };
+    let mut failed = 0;
+    for server in &servers {
+        if let Err(error) = reap_one(server) {
+            let name = server["Name"].as_str().unwrap_or("?");
+            eprintln!("reaping {name}: {error}");
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{failed} worker(s) could not be reaped"));
     }
     Ok(())
 }
