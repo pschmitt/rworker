@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use tokio::sync::Semaphore;
+use tower_http::compression::CompressionLayer;
 
 mod log_stream;
 mod terminal;
@@ -48,10 +49,24 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
     if std::env::var_os("RWORKER_WEB_TOKEN_FILE").is_none() {
         return router;
     }
-    router.merge(console_routes().layer(middleware::from_fn(security_headers)))
+    let console = pages()
+        .layer(CompressionLayer::new().gzip(true).br(true))
+        .merge(sockets());
+    router.merge(console.layer(middleware::from_fn(security_headers)))
 }
 
-fn console_routes() -> Router<PathBuf> {
+/// WebSocket routes: never compressed, and kept apart so a layer on the
+/// pages cannot touch an upgrade or a stream.
+fn sockets() -> Router<PathBuf> {
+    Router::new()
+        .merge(log_stream::routes())
+        .merge(terminal::routes())
+        .route("/v1/automation/workers", get(automation_workers))
+        .route("/v1/ui/updates", get(updates))
+}
+
+/// Assets and JSON replies, compressed when the browser accepts it.
+fn pages() -> Router<PathBuf> {
     Router::new()
         .route(
             "/",
@@ -190,8 +205,6 @@ fn console_routes() -> Router<PathBuf> {
                 )
             }),
         )
-        .merge(log_stream::routes())
-        .merge(terminal::routes())
         .route(
             "/assets/xterm.js",
             get(|headers: HeaderMap| async move {
@@ -222,13 +235,11 @@ fn console_routes() -> Router<PathBuf> {
                 )
             }),
         )
-        .route("/v1/automation/workers", get(automation_workers))
         .route(
             "/v1/automation/action",
             post(automation_action).layer(DefaultBodyLimit::max(32768)),
         )
         .route("/v1/ui/session", get(session))
-        .route("/v1/ui/updates", get(updates))
         .route("/v1/ui/{view}", get(list))
         .route("/v1/ui/{view}/{worker}", get(worker_view))
         .route("/v1/ui/{view}/{worker}/{job}", get(job_view))

@@ -28,6 +28,10 @@ exceptions = [
     # The GitHub OIDC signature verifier and its input validation dependency.
     { name = "ring", allow = ["ISC"] },
     { name = "untrusted", allow = ["ISC"] },
+    # Brotli compression of the web console (tower-http).
+    { name = "alloc-no-stdlib", allow = ["BSD-3-Clause"] },
+    { name = "alloc-stdlib", allow = ["BSD-3-Clause"] },
+    { name = "brotli", allow = ["BSD-3-Clause"] },
     # This crate itself.
     { name = "rworker", allow = ["GPL-3.0-only"] },
 ]
