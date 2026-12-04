@@ -78,6 +78,9 @@ pub fn interactive(args: &[String]) -> std::io::Result<Option<i32>> {
     Ok(status.code())
 }
 
+/// The most bytes of one line the UI takes in one piece.
+const MAX_LINE_BYTES: u64 = 256 * 1024;
+
 /// Send each line of R, as text: lossy UTF-8, and of a line rewritten
 /// with carriage returns (progress output) only its last state.
 fn pump(r: impl Read, id: u64, err: bool, tx: &Sender<Msg>) {
@@ -85,7 +88,12 @@ fn pump(r: impl Read, id: u64, err: bool, tx: &Sender<Msg>) {
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
+        // A child that never prints a newline must not grow the buffer
+        // without bound: a longer line arrives in pieces.
+        match (&mut reader)
+            .take(MAX_LINE_BYTES)
+            .read_until(b'\n', &mut buf)
+        {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
@@ -349,4 +357,39 @@ pub fn input(tx: Sender<Msg>, paused: Arc<AtomicBool>, parked: Arc<AtomicBool>) 
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    fn lines(input: Vec<u8>) -> Vec<String> {
+        let (tx, rx) = channel();
+        pump(std::io::Cursor::new(input), 1, false, &tx);
+        drop(tx);
+        rx.into_iter()
+            .filter_map(|msg| match msg {
+                Msg::Line { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pump_splits_lines_and_keeps_the_last_carriage_return_state() {
+        assert_eq!(
+            lines(b"a\nb\r\nc\r50%\r100%\n".to_vec()),
+            ["a", "b", "100%"]
+        );
+    }
+
+    #[test]
+    fn pump_bounds_a_line_without_newline() {
+        let long = vec![b'x'; MAX_LINE_BYTES as usize * 2 + 10];
+        let got = lines(long);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].len(), MAX_LINE_BYTES as usize);
+        assert_eq!(got[2].len(), 10);
+    }
 }
