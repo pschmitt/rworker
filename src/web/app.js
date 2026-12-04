@@ -2976,12 +2976,12 @@ async function form(action, worker, options = {}) {
     if (action === "claim") fields.prepend(el("p", "confirm-text muted", "Take over this worker: it is recorded as yours, with this topic."));
   }
   if (action === "start") {
-    fields.append(field("Job name", "job", { placeholder: "e.g. cargo-test" }),
+    fields.append(field("Job name", "job", { placeholder: "e.g. cargo-test", attrs: jobNameAttrs }),
       field("Topic", "topic", { required: false, placeholder: "What is this job for?", attrs: { maxlength: "255" } }),
       field("Command", "command", { kind: "textarea", placeholder: "cd repo && nix develop -c cargo test", help: "Runs on the worker from the home directory. Output appears under Logs." }));
   }
   if (action === "register") {
-    fields.append(field("Job name", "job"),
+    fields.append(field("Job name", "job", { attrs: jobNameAttrs }),
       field("Topic", "topic", { required: false, placeholder: "What is this job for?", attrs: { maxlength: "255" } }),
       field("Absolute log path on the worker", "path", { placeholder: "/home/rworker/build.log" }));
   }
@@ -3007,6 +3007,8 @@ function collectForm(target) {
   if (data.ttl === "custom") action.ttl = String(data.ttl_custom || "").trim();
   return action;
 }
+
+const jobNameAttrs = { maxlength: "128", pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", title: "Letters, digits, dots, underscores and dashes; start with a letter or digit." };
 
 async function runAction(action, message) {
   try {

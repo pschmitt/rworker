@@ -25,6 +25,22 @@ static UPDATES: Semaphore = Semaphore::const_new(32);
 
 type Failure = (StatusCode, &'static str);
 const BAD_REQUEST: Failure = (StatusCode::BAD_REQUEST, "Invalid request.");
+const BAD_NAME: Failure = (
+    StatusCode::BAD_REQUEST,
+    "Names use letters, digits, dots, underscores and dashes, start with a letter or digit, and have at most 128 characters.",
+);
+const BAD_TTL: Failure = (
+    StatusCode::BAD_REQUEST,
+    "The lifetime must be hours and minutes such as 2h, 90m or 1h30m.",
+);
+const BAD_TOPIC: Failure = (
+    StatusCode::BAD_REQUEST,
+    "The topic has at most 255 characters, no line breaks and does not start with a dash.",
+);
+const BAD_GROUP: Failure = (
+    StatusCode::BAD_REQUEST,
+    "A group name has at most 128 printable characters and does not start with a dash.",
+);
 const NOT_FOUND: Failure = (StatusCode::NOT_FOUND, "Unknown view.");
 
 pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
@@ -367,7 +383,7 @@ fn name(value: &str) -> Result<&str, Failure> {
     {
         Ok(value)
     } else {
-        Err(BAD_REQUEST)
+        Err(BAD_NAME)
     }
 }
 
@@ -768,7 +784,7 @@ fn ttl(value: &str) -> Result<&str, Failure> {
     {
         Ok(value)
     } else {
-        Err(BAD_REQUEST)
+        Err(BAD_TTL)
     }
 }
 
@@ -776,7 +792,7 @@ fn topic(value: &str) -> Result<&str, Failure> {
     if value.len() <= 255 && !value.starts_with('-') && !value.contains(['\0', '\r', '\n']) {
         Ok(value)
     } else {
-        Err(BAD_REQUEST)
+        Err(BAD_TOPIC)
     }
 }
 
@@ -789,7 +805,7 @@ fn overlay_name(value: &str) -> Result<&str, Failure> {
     {
         Ok(value)
     } else {
-        Err(BAD_REQUEST)
+        Err(BAD_GROUP)
     }
 }
 
@@ -819,7 +835,10 @@ impl Action {
                         || !netbird_groups.is_empty()
                         || !tailscale_tags.is_empty())
                 {
-                    return Err(BAD_REQUEST);
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "That profile does not accept flavor, disk, scratch, agent ID, cache token or overlay options.",
+                    ));
                 }
                 let mut args = words(&[
                     "up",
@@ -838,7 +857,10 @@ impl Action {
                 }
                 if let Some(disk) = disk {
                     if *disk == 0 {
-                        return Err(BAD_REQUEST);
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "The disk size must be at least 1 GiB.",
+                        ));
                     }
                     args.extend(["--disk".into(), disk.to_string()]);
                 }
@@ -856,14 +878,20 @@ impl Action {
                             .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
                         || id.starts_with('-')
                     {
-                        return Err(BAD_REQUEST);
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "The agent ID uses letters, digits, dots, underscores, colons and dashes (at most 128, no leading dash).",
+                        ));
                     }
                     args.extend(words(&["--agent-id", id]));
                 }
                 if let Some(keys) = ssh_key {
                     for key in keys.lines().map(str::trim).filter(|key| !key.is_empty()) {
                         if !crate::server::worker_ssh::valid_extra_public_key(key) {
-                            return Err(BAD_REQUEST);
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                "One of the SSH keys is not a valid public key.",
+                            ));
                         }
                         args.extend(["--extra-ssh-key".into(), key.into()]);
                     }
@@ -877,7 +905,10 @@ impl Action {
                         .strip_prefix("tag:")
                         .is_some_and(|rest| name(rest).is_ok());
                     if !valid {
-                        return Err(BAD_REQUEST);
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "A Tailscale tag looks like tag:name.",
+                        ));
                     }
                     args.extend(words(&["--tailscale-tag", tag]));
                 }

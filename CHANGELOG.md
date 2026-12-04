@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- Rejected console requests say what is wrong (name, lifetime, topic, disk, agent ID, SSH key, Tailscale tag) instead of "Invalid request.", and the job name field checks the name rule in the browser.
+
 - The web console backs off when its update and log streams drop, shows "Ended" for a finished job instead of restarting its stream every few seconds, and asks for sign-in again when a stream rejects the token.
 
 - Locking the web console clears loaded logs and caches, the worker caches shrink with the inventory, and a failed topic edit reverts to the old topic.
