@@ -34,13 +34,19 @@ pub(super) enum AfterProbe {
     },
 }
 
+/// Whether a worker that has not announced its host key has outlived its
+/// boot timeout. A worker without a creation time is not overdue.
+pub(super) fn boot_overdue(now: f64, created: Option<f64>, timeout: f64) -> bool {
+    now - created.unwrap_or(now) > timeout
+}
+
 impl Policy {
     fn lifetime_end(&self, worker: &Worker, now: f64) -> f64 {
         worker.created_at.unwrap_or(now) + worker.max_lifetime.unwrap_or(self.max_ttl)
     }
 
     pub fn before_probe(&self, worker: &Worker, now: f64) -> BeforeProbe {
-        if !worker.host_key_present && now - worker.created_at.unwrap_or(now) > self.boot_timeout {
+        if !worker.host_key_present && boot_overdue(now, worker.created_at, self.boot_timeout) {
             BeforeProbe::DeleteUnready
         } else if worker.expires_at == 0.0 {
             // No expiry recorded: only the maximum lifetime can end it.

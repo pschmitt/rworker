@@ -158,14 +158,11 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                 eprintln!("keeping {name} (metadata changed during reaping)");
                 return Ok(());
             }
-            eprintln!("deleting {name} ({reason})");
-            mutations::delete(
+            mutations::retire(
                 cfg,
                 &compute,
                 &netbird,
-                &id,
-                name,
-                &current,
+                (&id, name, &current),
                 ("reaper", reason),
             )?;
         }

@@ -486,6 +486,7 @@ fn profiles(settings: &Value) -> io::Result<Vec<Value>> {
 
 fn add_profile_resources(settings: &Value, rows: &mut [Value]) {
     if let Ok(compute) = openstack::OpenStack::from_settings(settings) {
+        use mutations::Compute as _;
         let mut flavors = HashMap::new();
         for profile in rows.iter_mut().filter(|row| row["provider"].is_null()) {
             let Some(flavor) = profile["flavor"].as_str() else {

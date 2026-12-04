@@ -331,7 +331,7 @@ pub(super) type Ready = (String, std::net::IpAddr, Map<String, Value>);
 /// worker whose `up` was cut short (for example by a controller restart).
 pub(super) fn finish_boot(
     cfg: &Value,
-    compute: &mut OpenStack,
+    compute: &mut impl Compute<WorkerId = String>,
     netbird: &super::netbird::NetBird,
     id: &str,
     name: &str,
@@ -395,7 +395,12 @@ fn secret_line(line: &str) -> bool {
 /// server's state and fault, the readiness step it stopped at (ACTIVE?
 /// host key on the console? overlay address answering SSH?) and the
 /// filtered console tail.
-pub(super) fn boot_diagnostics(cfg: &Value, compute: &OpenStack, id: &str, name: &str) -> String {
+pub(super) fn boot_diagnostics(
+    cfg: &Value,
+    compute: &impl Compute,
+    id: &str,
+    name: &str,
+) -> String {
     let mut out = vec![format!("boot diagnostics for {name} ({id}):")];
     match compute.command(&[
         "server",
@@ -473,7 +478,7 @@ pub(super) fn boot_diagnostics(cfg: &Value, compute: &OpenStack, id: &str, name:
 
 fn ready(
     cfg: &Value,
-    compute: &OpenStack,
+    compute: &impl Compute,
     id: &str,
     name: &str,
     timeout: u64,
@@ -504,7 +509,7 @@ pub(super) enum Boot {
 
 pub(super) fn boot_status(
     cfg: &Value,
-    compute: &OpenStack,
+    compute: &impl Compute,
     id: &str,
     name: &str,
 ) -> Result<(String, Boot), String> {

@@ -7,9 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use super::{
-    netbird::NetBird,
-    openstack::{OpenStack, setting},
-    overlay::Overlay,
+    mutations::Compute, netbird::NetBird, openstack::setting, overlay::Overlay,
     tailscale::Tailscale,
 };
 
@@ -41,7 +39,7 @@ pub(super) struct Images {
 impl Images {
     pub(super) fn select(
         &mut self,
-        compute: &OpenStack,
+        compute: &impl Compute,
         profile_name: &str,
         profile: &Value,
     ) -> Result<Option<(String, String, String)>, String> {
@@ -122,7 +120,7 @@ impl Images {
 
 pub(super) fn create(
     cfg: &Value,
-    compute: &OpenStack,
+    compute: &impl Compute,
     request: Request<'_>,
 ) -> Result<(String, Map<String, Value>), String> {
     let network = setting(cfg, "networkId")?;

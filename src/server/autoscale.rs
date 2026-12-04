@@ -430,6 +430,9 @@ fn replace(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     result
 }
 
+use std::net::IpAddr;
+use std::process::Output;
+
 use super::{
     epoch,
     mutations::{self, Compute},
@@ -440,6 +443,49 @@ use super::{
     worker_ssh,
 };
 use serde_json::json;
+
+/// What the pool asks of the network beyond its compute provider: reading
+/// the demand, talking to a worker over SSH. A trait so that tests need no
+/// SSH and no demand source.
+trait Remote {
+    fn demand(&self, cfg: &Value) -> Result<Demand, String>;
+
+    /// Run `command` on the worker at `ip`.
+    fn ssh(&self, cfg: &Value, ip: IpAddr, host_key: &str, command: &str)
+    -> Result<Output, String>;
+
+    /// Whether SSH answers at `ip`.
+    fn answers(&self, ip: IpAddr) -> bool;
+
+    /// Whether the demand source has assigned jobs to the worker.
+    fn assigned_jobs(&self, cfg: &Value, name: &str) -> Result<bool, String>;
+}
+
+struct Live;
+
+impl Remote for Live {
+    fn demand(&self, cfg: &Value) -> Result<Demand, String> {
+        Demand::from_settings(cfg)
+    }
+
+    fn ssh(
+        &self,
+        cfg: &Value,
+        ip: IpAddr,
+        host_key: &str,
+        command: &str,
+    ) -> Result<Output, String> {
+        worker_ssh::run(cfg, ip, host_key, command, None, 30)
+    }
+
+    fn answers(&self, ip: IpAddr) -> bool {
+        worker_ssh::answers(ip)
+    }
+
+    fn assigned_jobs(&self, cfg: &Value, name: &str) -> Result<bool, String> {
+        has_assigned_jobs(cfg, name)
+    }
+}
 
 /// How long a worker may stay unlisted after its creation before its state
 /// entry is dropped.
@@ -471,6 +517,7 @@ pub(super) fn run(cfg: &Value, once: bool) -> Result<(), String> {
         files,
         cfg,
         compute: OpenStack::from_settings(cfg)?,
+        remote: Live,
         netbird: NetBird::from_settings(cfg),
         scale: ScaleUp::default(),
         last_membership_check: 0.0,
@@ -493,25 +540,29 @@ fn count(cfg: &Value, key: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("Missing setting: {key}"))
 }
 
-struct Pool<'a> {
+struct Pool<'a, C, R> {
     workers: Workers,
     files: PoolFiles,
     cfg: &'a Value,
-    compute: OpenStack,
+    compute: C,
+    remote: R,
     netbird: NetBird,
     scale: ScaleUp,
     last_membership_check: f64,
 }
 
-impl Pool<'_> {
+impl<C: Compute<WorkerId = String>, R: Remote> Pool<'_, C, R> {
     fn publish(&self) -> Result<(), String> {
         self.files.save(&self.workers)?;
         self.files.write_builders(self.cfg, &self.workers)
     }
 
     fn reconcile(&mut self) -> Result<(), String> {
+        self.reconcile_at(epoch())
+    }
+
+    fn reconcile_at(&mut self, now: f64) -> Result<(), String> {
         let cfg = self.cfg;
-        let now = epoch();
         let own = pools::own_pool(cfg);
         let classification = legacy_prefixes(cfg);
         let pools = pools::Pools::from_settings(&classification)?;
@@ -596,7 +647,7 @@ impl Pool<'_> {
                 eprintln!("updating the metadata of {name}: {error}");
             }
         }
-        let demand = match Demand::from_settings(cfg) {
+        let demand = match self.remote.demand(cfg) {
             Ok(demand) => Some(demand),
             Err(error) => {
                 eprintln!("demand unknown, not scaling: {error}");
@@ -769,11 +820,10 @@ impl Pool<'_> {
             // An adopted worker gets longer to announce its host key; one
             // that never does cannot be used safely and only holds a slot.
             let limit = count(cfg, "bootTimeout")? as f64 * if recovering { 3.0 } else { 1.0 };
-            let timed_out = now
-                - worker["created"]
-                    .as_f64()
-                    .ok_or("Missing worker creation time")?
-                > limit;
+            let created = worker["created"]
+                .as_f64()
+                .ok_or("Missing worker creation time")?;
+            let timed_out = super::reaper::boot_overdue(now, Some(created), limit);
             if timed_out {
                 eprintln!("{}", up::boot_diagnostics(cfg, &self.compute, &id, name));
                 let reason = if recovering {
@@ -835,14 +885,14 @@ impl Pool<'_> {
             }
             return Ok(true);
         }
-        let mut ip = setting(worker, "ip")?
+        let mut ip: IpAddr = setting(worker, "ip")?
             .parse()
             .map_err(|_| "Invalid pool worker IP")?;
         if worker["draining"] != true
             && now - worker["routeCheck"].as_f64().unwrap_or_default() >= 60.0
         {
             worker["routeCheck"] = json!(now);
-            if !worker_ssh::answers(ip) {
+            if !self.remote.answers(ip) {
                 match worker_ssh::routes(cfg, name) {
                     Ok((Some(route), ips)) => {
                         ip = route;
@@ -854,13 +904,11 @@ impl Pool<'_> {
                 }
             }
         }
-        let probe = worker_ssh::run(
+        let probe = self.remote.ssh(
             cfg,
             ip,
             setting(worker, "hostKey")?,
             "find /nix/.rw-store/builds -mindepth 1 -maxdepth 1 -print -quit",
-            None,
-            30,
         );
         let Some(busy) = probe_busy(&probe) else {
             // Neither drain nor idle: nothing is known about its builds.
@@ -886,15 +934,15 @@ impl Pool<'_> {
         let low_disk = !busy
             && circus
             && !expired
-            && worker_ssh::run(
-                cfg,
-                ip,
-                setting(worker, "hostKey")?,
-                "df -B1 --output=avail /nix/.rw-store",
-                None,
-                30,
-            )
-            .is_ok_and(|output| output.status.success() && low_store_space(&output.stdout));
+            && self
+                .remote
+                .ssh(
+                    cfg,
+                    ip,
+                    setting(worker, "hostKey")?,
+                    "df -B1 --output=avail /nix/.rw-store",
+                )
+                .is_ok_and(|output| output.status.success() && low_store_space(&output.stdout));
         let retire_reason = if expired {
             Some("five-day lifetime reached")
         } else if low_disk {
@@ -908,7 +956,7 @@ impl Pool<'_> {
                 busy,
                 needed && retire_reason.is_none(),
                 now - worker["drainQuietSince"].as_f64().unwrap_or(now),
-                || has_assigned_jobs(cfg, name),
+                || self.remote.assigned_jobs(cfg, name),
             ) {
                 Ok(Drain::Wait) => {
                     if !worker["drainQuietSince"].is_number() {
@@ -967,20 +1015,17 @@ impl Pool<'_> {
     }
 
     fn remove(&mut self, name: &str, id: &str, worker: &Value, reason: &str) -> Result<(), String> {
-        eprintln!("deleting {name} ({reason})");
         if let Some((current_id, mut metadata)) = self.compute.worker(name)?
             && current_id == id
         {
             if let Some(key) = worker["setupKeyId"].as_str() {
                 metadata.insert("setup_key_id".into(), json!(key));
             }
-            mutations::delete(
+            mutations::retire(
                 self.cfg,
                 &self.compute,
                 &self.netbird,
-                id,
-                name,
-                &metadata,
+                (id, name, &metadata),
                 ("autoscaler", reason),
             )?;
         }

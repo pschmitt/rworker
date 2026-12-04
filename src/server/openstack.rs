@@ -64,26 +64,6 @@ impl OpenStack {
     }
 }
 
-impl OpenStack {
-    pub(super) fn flavor(&self, name_or_id: &str) -> Result<Value, String> {
-        let output = self.command(&["flavor", "show", "-f", "json", "--", name_or_id])?;
-        serde_json::from_slice(&output).map_err(|_| "Invalid OpenStack flavor".to_string())
-    }
-
-    pub(super) fn metadata(&self, id: &str) -> Result<Map<String, Value>, String> {
-        let output =
-            self.command(&["server", "show", "-f", "json", "-c", "properties", "--", id])?;
-        let mut detail: Value = serde_json::from_slice(&output)
-            .map_err(|_| "Invalid OpenStack server detail".to_string())?;
-        let metadata = match detail["properties"].take() {
-            Value::Object(metadata) => metadata,
-            Value::Null => Map::new(),
-            _ => return Err("Invalid OpenStack server properties".into()),
-        };
-        Ok(metadata)
-    }
-}
-
 pub(super) fn setting<'a>(settings: &'a Value, key: &str) -> Result<&'a str, String> {
     settings[key]
         .as_str()
@@ -92,6 +72,10 @@ pub(super) fn setting<'a>(settings: &'a Value, key: &str) -> Result<&'a str, Str
 
 impl Compute for OpenStack {
     type WorkerId = String;
+
+    fn command(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        OpenStack::command(self, args)
+    }
 
     fn worker(&mut self, name: &str) -> Result<Option<WorkerRecord<String>>, String> {
         let output = self.command(&["server", "list", "-f", "json", "-c", "ID", "-c", "Name"])?;

@@ -7,6 +7,28 @@ pub(super) type WorkerRecord<Id> = (Id, Map<String, Value>);
 pub(super) trait Compute {
     type WorkerId;
 
+    /// Run one provider CLI command and return its standard output.
+    fn command(&self, args: &[&str]) -> Result<Vec<u8>, String>;
+
+    /// The metadata (OpenStack properties) of a server.
+    fn metadata(&self, id: &str) -> Result<Map<String, Value>, String> {
+        let output =
+            self.command(&["server", "show", "-f", "json", "-c", "properties", "--", id])?;
+        let mut detail: Value = serde_json::from_slice(&output)
+            .map_err(|_| "Invalid OpenStack server detail".to_string())?;
+        let metadata = match detail["properties"].take() {
+            Value::Object(metadata) => metadata,
+            Value::Null => Map::new(),
+            _ => return Err("Invalid OpenStack server properties".into()),
+        };
+        Ok(metadata)
+    }
+
+    fn flavor(&self, name_or_id: &str) -> Result<Value, String> {
+        let output = self.command(&["flavor", "show", "-f", "json", "--", name_or_id])?;
+        serde_json::from_slice(&output).map_err(|_| "Invalid OpenStack flavor".to_string())
+    }
+
     /// Fetch the server with exactly this name; callers classify it with
     /// `pools::Pools` before acting on it.
     fn worker(&mut self, name: &str) -> Result<Option<WorkerRecord<Self::WorkerId>>, String>;
@@ -171,6 +193,7 @@ pub(super) fn down(
     let (id, metadata) = compute
         .worker(name)?
         .ok_or_else(|| format!("no worker {name}"))?;
+    let compute = &*compute;
     let target = Target::new(name, pools.classify(name, &metadata), true)?;
     target.check(
         metadata.get("owner").and_then(Value::as_str),
@@ -191,11 +214,24 @@ pub(super) fn down(
     )
 }
 
+/// Delete a worker that a lifecycle policy retired (the reaper, the
+/// autoscaler), saying why in the log and in its `worker-deleted` event.
+pub(super) fn retire(
+    settings: &Value,
+    compute: &impl Compute,
+    netbird: &super::netbird::NetBird,
+    (id, name, metadata): (&str, &str, &Map<String, Value>),
+    (by, reason): (&str, &str),
+) -> Result<(), String> {
+    eprintln!("deleting {name} ({reason})");
+    delete(settings, compute, netbird, id, name, metadata, (by, reason))
+}
+
 /// Delete a worker. `why` (who, reason) becomes the details of its
 /// `worker-deleted` event.
 pub(super) fn delete(
     settings: &Value,
-    compute: &super::openstack::OpenStack,
+    compute: &impl Compute,
     netbird: &super::netbird::NetBird,
     id: &str,
     name: &str,
