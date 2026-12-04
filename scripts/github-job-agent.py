@@ -33,6 +33,18 @@ BUILD_USER = "rworker"
 # Shared job directory of the rworker job tools (src/jobs.sh), group-owned by
 # the login account's group.
 JOBS_DIR = "/var/lib/rworker/jobs"
+# What the Nix daemon of a GitLab lease inherits from the agent.
+DAEMON_ENVIRONMENT = frozenset({
+    "PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+})
+# One authorized_keys entry: a key type first (so it cannot start with key
+# options such as command=), base64, and an optional printable comment.
+PUBLIC_KEY = re.compile(
+    r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
+    r"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
+    r" [A-Za-z0-9+/]+={0,3}( [ -~]*)?"
+)
 NIX_BUILDER_PATH = ".local/bin/rworker-nix-daemon"
 # Where `rworker setup nix` and `setup niks3-token` put the client's Nix
 # settings and the lease's niks3 token, relative to the build user's home.
@@ -241,6 +253,15 @@ exec {daemon} --store "$HOME/.local/share/nix/rworker" "$@"
     )
 
 
+def daemon_environment(aws_credentials):
+    # Not os.environ: that still holds the gateway key and the job's tokens.
+    environment = {
+        name: value for name, value in os.environ.items() if name in DAEMON_ENVIRONMENT
+    }
+    environment["AWS_SHARED_CREDENTIALS_FILE"] = str(aws_credentials)
+    return environment
+
+
 @contextmanager
 def gitlab_nix_daemon():
     # The build user is a client of this daemon. To use the cache and tokens
@@ -250,10 +271,7 @@ def gitlab_nix_daemon():
     # the build user's alone.
     with Path("/etc/nix/nix.conf").open("a") as config:
         config.write(f"\ntrusted-users = root {BUILD_USER}\n")
-    environment = dict(
-        os.environ,
-        AWS_SHARED_CREDENTIALS_FILE=str(build_user_home() / NIX_SETTINGS / "aws-credentials"),
-    )
+    environment = daemon_environment(build_user_home() / NIX_SETTINGS / "aws-credentials")
     with subprocess.Popen(
         ["nix-daemon"], stdin=subprocess.DEVNULL, start_new_session=True, env=environment,
     ) as daemon:
@@ -288,7 +306,19 @@ def build_environment(profile):
         yield kvm_capabilities(), volume
 
 
+def valid_public_keys(text):
+    """Accept only authorized_keys lines that each hold one plain public key.
+
+    The controller joins the lease key and optional extra keys with newlines."""
+    if not isinstance(text, str) or len(text) > 16384:
+        return False
+    lines = text.split("\n")
+    return all(PUBLIC_KEY.fullmatch(line) for line in lines)
+
+
 def prepare_sshd(paths, public_key, proxy_environment=()):
+    if not valid_public_keys(public_key):
+        raise ValueError("Invalid public key in the controller assignment")
     host_key = paths / "host-key"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", host_key], check=True)
     authorized = paths / "authorized"

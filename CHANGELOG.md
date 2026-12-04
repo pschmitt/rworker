@@ -86,6 +86,8 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- The CI job agent checks that the public keys of a controller assignment are plain `ssh-*` lines (no key options, no extra lines) before authorizing them, and starts the Nix daemon of a GitLab lease with a minimal environment instead of the gateway key and job tokens.
+
 - The MCP `exec` tool starts a job and waits for it with `rworker wait --json` instead of polling and parsing the text output of `rworker jobs`; it refuses a `timeout_seconds` outside 1–3600 before starting anything.
 
 - The Home Assistant integration has a reconfigure step to change the controller URL or access token without removing the entry.
