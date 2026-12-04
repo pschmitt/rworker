@@ -18,6 +18,20 @@ fn quoted(value: &str) -> String {
     )
 }
 
+/// Credentials travel in these calls: `https`, or `http` to the local host.
+fn transport_allowed(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        rest.strip_prefix(host)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with([':', '/']))
+    })
+}
+
 pub(super) fn json_request(
     method: &str,
     url: &str,
@@ -25,6 +39,9 @@ pub(super) fn json_request(
     body: Option<&str>,
 ) -> Result<Value, String> {
     let label = format!("HTTP {method}");
+    if !transport_allowed(url) {
+        return Err(format!("{label}: refusing a non-HTTPS URL"));
+    }
     let config = (|| -> std::io::Result<Vec<u8>> {
         let mut config = Vec::new();
         writeln!(config, "url = {}", quoted(url))?;
@@ -49,6 +66,8 @@ pub(super) fn json_request(
             "30",
             "--proto",
             "=https,http",
+            "--proto-redir",
+            "=https",
             "--config",
             "-",
         ])
@@ -74,4 +93,21 @@ pub(super) fn json_request(
         return Ok(Value::Null);
     }
     serde_json::from_slice(&result.stdout).map_err(|_| format!("{label}: invalid JSON response"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transport_allowed;
+
+    #[test]
+    fn plain_http_is_only_for_the_local_host() {
+        assert!(transport_allowed("https://api.example.com/v1"));
+        assert!(transport_allowed("http://127.0.0.1:8080/x"));
+        assert!(transport_allowed("http://localhost/x"));
+        assert!(transport_allowed("http://[::1]:1/"));
+        assert!(!transport_allowed("http://api.example.com/v1"));
+        assert!(!transport_allowed("http://127.0.0.1.example.com/"));
+        assert!(!transport_allowed("http://localhost@example.com/"));
+        assert!(!transport_allowed("ftp://localhost/"));
+    }
 }
