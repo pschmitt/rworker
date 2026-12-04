@@ -84,6 +84,40 @@ impl<'a> Args<'a> {
     }
 }
 
+/// An exclusive lock for creating ad-hoc workers, in `stateDir` when the
+/// controller has one.
+fn adhoc_lock(cfg: &Value) -> Result<Option<std::fs::File>, String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(dir) = cfg["stateDir"].as_str() else {
+        return Ok(None);
+    };
+    let path = std::path::Path::new(dir).join("adhoc-up.lock");
+    // The lock only guards the count; without it creation still works.
+    let file = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("not locking {}: {error}", path.display());
+            return Ok(None);
+        }
+    };
+    // SAFETY: flock borrows a live descriptor; closing it releases the lock.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(format!(
+            "Lock {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(Some(file))
+}
+
 pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
     let compute = OpenStack::from_settings(cfg)?;
     let netbird = NetBird::from_settings(cfg);
@@ -130,7 +164,22 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
         .or_else(|| cfg["adhocDefaultTtl"].as_u64())
         .ok_or("Missing setting: adhocDefaultTtl")?
         .min(lifetime);
+    if let Some(allowed) = cfg["adhocFlavors"].as_array()
+        && !allowed.iter().any(|entry| entry.as_str() == Some(flavor))
+    {
+        return Err(format!("flavor {flavor} is not allowed for ad-hoc workers"));
+    }
+    if let Some(max) = cfg["adhocMaxDisk"].as_i64()
+        && disk > max
+    {
+        return Err(format!(
+            "--disk {disk} exceeds the ad-hoc maximum of {max} GiB"
+        ));
+    }
     let prefix = setting(cfg, "adhocPrefix")?;
+    // Count and create under one lock, so concurrent `up` calls cannot all
+    // pass the adhocMax check.
+    let slot = adhoc_lock(cfg)?;
     let output = compute.command(&["server", "list", "-f", "json", "-c", "Name"])?;
     let servers: Vec<Value> =
         serde_json::from_slice(&output).map_err(|_| "Invalid OpenStack server listing")?;
@@ -213,6 +262,7 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
             user_data,
         },
     )?;
+    drop(slot);
     super::inventory_cache::invalidate_current();
     let result = (|| -> Result<Option<Value>, String> {
         let timeout = cfg["bootTimeout"]
