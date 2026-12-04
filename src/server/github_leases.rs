@@ -641,7 +641,7 @@ fn claim_lease(
         until: now() + CLAIM_TIMEOUT,
     });
     write_lease(dir, &lease).map_err(|error| error.to_string())?;
-    drop(guard);
+    unlock(guard);
 
     // Mint the mesh keys before recording the claim: a lease saved as
     // claimed whose assignment never reached the runner could not be
@@ -1113,6 +1113,14 @@ fn lock(file: &File) -> Result<(), String> {
     }
 }
 
+/// Release the lease lock before the descriptor closes. Closing alone is not
+/// enough: a child forked at that moment (any subprocess the controller
+/// starts) shares the descriptor until it execs, and keeps the lock held.
+fn unlock(file: File) {
+    // SAFETY: flock borrows a live descriptor.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+}
+
 fn lease_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     if id.len() != 32 || !valid_worker_suffix(id) {
         return Err("Invalid worker lease ID".into());
@@ -1218,7 +1226,7 @@ fn reconcile(
         return Ok(());
     }
     let run_id = lease.run_id.ok_or("Pipeline run ID is unknown")?;
-    drop(guard);
+    unlock(guard);
     let workflow = backend.status(run_id);
     let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
     lock(&guard)?;
@@ -1246,7 +1254,7 @@ fn reconcile(
     } else if cancel {
         lease.state = LeaseState::Cancelling;
         write_lease(dir, lease).map_err(|error| error.to_string())?;
-        drop(guard);
+        unlock(guard);
         return backend.cancel(run_id);
     } else if !changed {
         return Ok(());
