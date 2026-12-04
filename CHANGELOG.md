@@ -59,6 +59,10 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- The per-worker state files are written atomically, so a concurrent `ls` or `ssh` no longer reads half a file.
+
+- Deleting a worker removes its host key line from `known_hosts`, so the file no longer grows by one line per worker.
+
 - `RWORKER_PROBE_TIMEOUT=inf` (or a huge value) no longer panics; it is capped at a day.
 
 - Redacted logs also mask `AWS_SECRET_ACCESS_KEY`, `SECRET`, `PASS`, `private_key` and `credentials` values.

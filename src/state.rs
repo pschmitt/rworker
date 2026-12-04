@@ -195,15 +195,19 @@ fn append_known_host(ctx: &Ctx, line: &str) -> R {
     writeln!(f, "{line}").map_err(|_| Fail(1))
 }
 
+/// Write the state file through a temporary file and a rename, so readers
+/// running at the same time (`worker_ip` is called from read paths) never
+/// see half of the JSON.
 fn write_state(ctx: &Ctx, name: &str, v: &Value) -> R {
-    fs::write(ctx.state_file(name), format!("{}\n", jq::compact(v))).map_err(|e| {
-        ctx.err(&format!(
-            "{}: {}: {e}",
-            ctx.me,
-            ctx.state_file(name).display()
-        ));
-        Fail(1)
-    })
+    let path = ctx.state_file(name);
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, format!("{}\n", jq::compact(v)))
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            ctx.err(&format!("{}: {}: {e}", ctx.me, path.display()));
+            Fail(1)
+        })
 }
 
 /// Remember a worker `up` just created.
@@ -529,6 +533,34 @@ pub fn ssh_opts_with_relay(ctx: &Ctx, name: &str, local_relay: bool) -> Vec<Stri
     options
 }
 
+/// KNOWN_HOSTS without the lines pinned for the host NAME, or None when
+/// there are none.
+fn without_host_name(known_hosts: &str, name: &str) -> Option<String> {
+    let is_name = |line: &str| line.split_whitespace().next() == Some(name);
+    known_hosts.lines().any(is_name).then(|| {
+        known_hosts
+            .lines()
+            .filter(|line| !is_name(line))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    })
+}
+
+/// Remove the per-name host key line (`NAME KEY`) that `ssh_opts` pins, so
+/// `known_hosts` does not grow by one line for every worker ever created.
+fn forget_known_host_name(ctx: &Ctx, name: &str) {
+    let path = ctx.known_hosts();
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    if let Some(kept) = without_host_name(&text, name) {
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+        if fs::write(&tmp, kept).is_ok() && fs::rename(&tmp, &path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
 /// Drop a deleted worker: from the completions' cache right away, and its
 /// state file and IP host key.
 pub fn forget(ctx: &Ctx, name: &str) {
@@ -551,6 +583,7 @@ pub fn forget(ctx: &Ctx, name: &str) {
             let _ = fs::rename(&tmp, &cache);
         }
     }
+    forget_known_host_name(ctx, name);
     let Ok(ip) = ctx.muted(|| worker_field(ctx, name, "ip")) else {
         return;
     };
@@ -595,8 +628,18 @@ pub fn rsync_e(opts: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_probe_timeout;
+    use super::{parse_probe_timeout, without_host_name};
     use std::time::Duration;
+
+    #[test]
+    fn known_host_lines_are_dropped_by_exact_name() {
+        let text = "adhoc-1 KEY1\nadhoc-10 KEY2\n10.0.0.1 KEY3\n";
+        assert_eq!(
+            without_host_name(text, "adhoc-1").as_deref(),
+            Some("adhoc-10 KEY2\n10.0.0.1 KEY3\n")
+        );
+        assert_eq!(without_host_name(text, "adhoc-2"), None);
+    }
 
     #[test]
     fn probe_timeout_survives_odd_values() {
