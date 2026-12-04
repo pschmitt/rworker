@@ -8,6 +8,7 @@
   e2fsprogs,
   git,
   gnugrep,
+  lib,
   nix,
   openssh,
   openssl,
@@ -16,7 +17,17 @@
   rsync,
   rworker,
   util-linux,
+  # Nix build users (nixbld1..N) in the image: how many builds a daemon with
+  # `build-users-group = nixbld` can run at once. Override with
+  # `.override { buildUsers = 16; }`.
+  buildUsers ? 4,
 }:
+let
+  buildUserNames = map (n: "nixbld${toString n}") (lib.range 1 buildUsers);
+  buildUserEntries = lib.concatMapStringsSep "\n" (
+    n: "nixbld${toString n}:x:${toString (1100 + n)}:1100:Nix build user:/var/empty:/bin/sh"
+  ) (lib.range 1 buildUsers);
+in
 dockerTools.buildLayeredImage {
   name = "ghcr.io/pschmitt/rworker-lease";
   tag = "latest";
@@ -55,16 +66,13 @@ dockerTools.buildLayeredImage {
     root:x:0:0:root:/root:/bin/bash
     rworker:x:1000:1000:Worker:/home/rworker:/bin/bash
     sshd:x:1001:1001:SSH privilege separation:/var/empty:/bin/sh
-    nixbld1:x:1101:1100:Nix build user:/var/empty:/bin/sh
-    nixbld2:x:1102:1100:Nix build user:/var/empty:/bin/sh
-    nixbld3:x:1103:1100:Nix build user:/var/empty:/bin/sh
-    nixbld4:x:1104:1100:Nix build user:/var/empty:/bin/sh
+    ${buildUserEntries}
     USERS
     cat > etc/group <<'GROUPS'
     root:x:0:
     rworker:x:1000:
     sshd:x:1001:
-    nixbld:x:1100:nixbld1,nixbld2,nixbld3,nixbld4
+    nixbld:x:1100:${lib.concatStringsSep "," buildUserNames}
     GROUPS
     cat > etc/shadow <<'SHADOW'
     root:!:1:0:99999:7:::
