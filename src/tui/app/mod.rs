@@ -352,6 +352,61 @@ pub struct App {
 }
 
 impl App {
+    pub(super) fn new(
+        control_host: String,
+        owner: String,
+        icons: bool,
+        tx: Sender<Msg>,
+        refresh: Sender<()>,
+    ) -> App {
+        App {
+            control_host,
+            owner,
+            icons,
+            workers: Vec::new(),
+            gone: Vec::new(),
+            show_history: false,
+            history: Vec::new(),
+            history_loading: false,
+            table: TableState::default(),
+            mouse_table: None,
+            last_click: None,
+            mouse_profile_create: None,
+            mouse_text: None,
+            log_divider: None,
+            log_drag: None,
+            log_width: None,
+            log_height: None,
+            preview: None,
+            preview_args: Vec::new(),
+            preview_retry: None,
+            filter: String::new(),
+            mine_only: false,
+            refreshing: false,
+            inventory_live: false,
+            refreshed: None,
+            stale: false,
+            refresh_error: None,
+            stack: Vec::new(),
+            prompt: None,
+            create_worker: None,
+            confirm: None,
+            help: false,
+            help_top: 0,
+            plain: false,
+            logs_start: false,
+            flash: None,
+            tick: 0,
+            pending: HashMap::new(),
+            next_id: 0,
+            tx,
+            refresh,
+            suspend: None,
+            ready_ssh: None,
+            quit: false,
+        }
+    }
+
     /// The workers shown, after the filter, sorted like `ls`.
     pub fn visible(&self) -> Vec<&Worker> {
         let needle = self.filter.to_lowercase();
@@ -813,52 +868,13 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
     let (refresh_tx, refresh_rx) = mpsc::channel();
     let paused = Arc::new(AtomicBool::new(false));
     let parked = Arc::new(AtomicBool::new(false));
-    let mut app = App {
-        control_host: ctx.control_host.clone(),
-        owner: ctx.owner(),
-        icons: ctx.icons.get(),
-        workers: Vec::new(),
-        gone: Vec::new(),
-        show_history: false,
-        history: Vec::new(),
-        history_loading: false,
-        table: TableState::default(),
-        mouse_table: None,
-        last_click: None,
-        mouse_profile_create: None,
-        mouse_text: None,
-        log_divider: None,
-        log_drag: None,
-        log_width: None,
-        log_height: None,
-        preview: None,
-        preview_args: Vec::new(),
-        preview_retry: None,
-        filter: String::new(),
-        mine_only: false,
-        refreshing: false,
-        inventory_live: false,
-        refreshed: None,
-        stale: false,
-        refresh_error: None,
-        stack: Vec::new(),
-        prompt: None,
-        create_worker: None,
-        confirm: None,
-        help: false,
-        help_top: 0,
-        plain: false,
-        logs_start: false,
-        flash: None,
-        tick: 0,
-        pending: HashMap::new(),
-        next_id: 0,
-        tx: tx.clone(),
-        refresh: refresh_tx,
-        suspend: None,
-        ready_ssh: None,
-        quit: false,
-    };
+    let mut app = App::new(
+        ctx.control_host.clone(),
+        ctx.owner(),
+        ctx.icons.get(),
+        tx.clone(),
+        refresh_tx,
+    );
     if let Some(list) = cached(ctx) {
         app.set_workers(&list);
         app.stale = true;
