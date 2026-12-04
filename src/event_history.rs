@@ -74,7 +74,8 @@ pub(crate) fn directory() -> Option<PathBuf> {
 
 fn read(dir: &Path) -> io::Result<History> {
     match File::open(dir.join("events.json")) {
-        Ok(file) => serde_json::from_reader(BufReader::new(file)).map_err(io::Error::other),
+        Ok(file) => serde_json::from_reader(BufReader::new(file))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(History::default()),
         Err(error) => Err(error),
     }
@@ -86,7 +87,15 @@ fn update(dir: &Path, change: impl FnOnce(&mut History, i64) -> bool) -> io::Res
     if unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut history = read(dir)?;
+    let mut history = match read(dir) {
+        // An unreadable file would otherwise fail every update, forever.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            eprintln!("Event history is unreadable ({error}); starting a new one");
+            fs::rename(dir.join("events.json"), dir.join("events.json.corrupt"))?;
+            History::default()
+        }
+        result => result?,
+    };
     let now = jiff::Timestamp::now().as_second();
     let changed = change(&mut history, now);
     let days = std::env::var("RWORKER_EVENT_RETENTION_DAYS")
@@ -363,6 +372,23 @@ pub(crate) fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corrupt_history_is_set_aside_and_replaced() -> io::Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("rworker-events-corrupt-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let result = (|| {
+            fs::write(dir.join("events.json"), "{not json")?;
+            assert!(read(&dir).is_err());
+            update(&dir, |_, _| true)?;
+            assert_eq!(fs::read(dir.join("events.json.corrupt"))?, b"{not json");
+            assert!(read(&dir).is_ok());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
 
     #[test]
     fn preserves_metadata_and_ignores_unobserved_jobs() {

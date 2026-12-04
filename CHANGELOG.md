@@ -3,6 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+- A corrupt `events.json` is moved aside as `events.json.corrupt` and a new history is started, instead of failing every event update.
+
 - Calls from the controller to the NetBird and Tailscale APIs require `https` (plain `http` only to localhost), and curl refuses redirects to anything else.
 
 - Worker route lookups share the NetBird peer list and the Tailscale device list for a few seconds instead of fetching them again for every worker.
