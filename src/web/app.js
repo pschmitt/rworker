@@ -2010,11 +2010,29 @@ function renderTabs() {
       updateDetail(true);
     }, { cls: "tab", ic });
     tab.setAttribute("role", "tab");
+    tab.id = "tab-" + key;
+    tab.setAttribute("aria-controls", "detail-output");
     tab.setAttribute("aria-selected", String(state.tab === key));
+    // Roving tabindex: Tab enters the tab list once, arrows move within it.
+    tab.tabIndex = state.tab === key ? 0 : -1;
+    if (state.tab === key) $("detail-output").setAttribute("aria-labelledby", tab.id);
     if (key === "jobs" && running) tab.append(el("span", "n busy", String(running)));
     tabs.append(tab);
   }
 }
+
+$("detail-tabs").addEventListener("keydown", (event) => {
+  const tabs = [...$("detail-tabs").querySelectorAll('[role="tab"]')];
+  const at = tabs.indexOf(document.activeElement);
+  if (at < 0) return;
+  const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  tabs[to].focus();
+  tabs[to].click();
+  // renderTabs rebuilt the buttons: focus the new one.
+  $("detail-tabs").querySelectorAll('[role="tab"]')[to]?.focus();
+});
 
 // Whether the open terminal has a live SSH session (asks before closing it).
 let terminalLive = () => false;
@@ -3203,6 +3221,7 @@ function renderPalette() {
   palette.active = Math.min(palette.active, Math.max(0, palette.items.length - 1));
   const list = $("palette-list");
   list.replaceChildren();
+  $("palette-input").setAttribute("aria-expanded", String(palette.items.length > 0));
   if (!palette.items.length) {
     list.append(el("div", "palette-empty", "Nothing matches. Try a worker name, “ssh”, “extend 1h” or “new”."));
     holdPaletteHeight();

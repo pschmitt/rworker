@@ -142,7 +142,7 @@
           <section class="detail" id="detail" aria-label="Worker details" hidden>
             <div class="detail-head" id="detail-head"></div>
             <div class="tabs" id="detail-tabs" role="tablist" aria-label="Worker views"></div>
-            <div class="detail-body" id="detail-output"></div>
+            <div class="detail-body" id="detail-output" role="tabpanel"></div>
           </section>
           <section class="detail-empty" id="detail-empty" hidden>
             <svg class="i"><use href="#i-server"/></svg>
@@ -206,7 +206,7 @@
   <dialog id="palette" class="palette" aria-label="Command palette">
     <div class="palette-input">
       <svg class="i"><use href="#i-search"/></svg>
-      <input id="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Jump to a worker, run an action… (try “ext 1h”)" aria-label="Command" aria-controls="palette-list">
+      <input id="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Jump to a worker, run an action… (try “ext 1h”)" role="combobox" aria-label="Command" aria-controls="palette-list" aria-expanded="true" aria-autocomplete="list" aria-haspopup="listbox">
       <kbd>Esc</kbd>
     </div>
     <div class="palette-list" id="palette-list" role="listbox"></div>

@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- The web console's worker tabs and command palette expose proper ARIA roles and relationships, and the tabs work with the arrow keys.
+
 - Settings can turn off the console's single-key shortcuts; Esc and Ctrl+K keep working.
 
 - The Create worker form says when the profile list could not be loaded instead of silently asking for a profile name.
