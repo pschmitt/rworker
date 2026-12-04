@@ -233,7 +233,7 @@ in
               [[ -s $key ]] && break
               sleep 1
             done
-            printf 'NIXBOT-WORKER-HOSTKEY %s\n' "$(cut -d' ' -f1,2 "$key")"
+            printf 'RWORKER-HOSTKEY %s\n' "$(cut -d' ' -f1,2 "$key")"
           '';
         };
       };

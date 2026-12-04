@@ -746,7 +746,7 @@ impl<C: Compute<WorkerId = String>, R: Remote> Pool<'_, C, R> {
                 "owner",
                 json!(format!("{}@{}", labels.agent, setting(cfg, "netbirdSelf")?)),
             ),
-            ("nixbot-worker", json!(labels.kind)),
+            (pools::KIND_KEY, json!(labels.kind)),
             (pools::POOL_KEY, json!(pools::own_pool(cfg))),
             ("agent", json!(labels.agent)),
             ("topic", json!(labels.topic)),
@@ -767,7 +767,7 @@ impl<C: Compute<WorkerId = String>, R: Remote> Pool<'_, C, R> {
         let name = format!("{prefix}{}", &suffix[..8]);
         let labels = PoolLabels::from_settings(cfg);
         let metadata = [
-            ("nixbot-worker".into(), json!(labels.kind)),
+            (pools::KIND_KEY.into(), json!(labels.kind)),
             (pools::POOL_KEY.into(), json!(pools::own_pool(cfg))),
             (
                 "owner".into(),

@@ -96,7 +96,7 @@ not seen yet are looked up on the control host on first use.
 ## Worker kinds and pools
 
 The control host tells workers apart by their OpenStack metadata, not their
-names: `nixbot-worker=adhoc` marks an ad-hoc worker, `rworker-pool=NAME` the
+names: `rworker-kind=adhoc` marks an ad-hoc worker (servers created before the rename carry it as `nixbot-worker`, which is still read), `rworker-pool=NAME` the
 pool of an autoscaled one (each autoscaler sets it at creation, from
 `poolName` or its `poolLabels.kind`). `ls` shows `adhoc` or the pool name as
 KIND (`-o wide`); the reaper only ever deletes ad-hoc workers. Workers from

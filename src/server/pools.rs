@@ -1,5 +1,5 @@
 //! Which workers are ours and which pool each belongs to, read from the
-//! OpenStack metadata the creator sets (`nixbot-worker`, `rworker-pool`).
+//! OpenStack metadata the creator sets (`rworker-kind`, `rworker-pool`).
 //! Name prefixes are only a fallback for workers created before that
 //! metadata existed.
 
@@ -11,7 +11,11 @@ use super::openstack::setting;
 pub(super) const POOL_KEY: &str = "rworker-pool";
 /// Metadata key every rworker-created server carries (`adhoc` for ad-hoc
 /// workers, the pool's label for autoscaled ones).
-pub(super) const KIND_KEY: &str = "nixbot-worker";
+pub(super) const KIND_KEY: &str = "rworker-kind";
+/// What `KIND_KEY` was called before the rename. Servers created earlier
+/// (and nixbot's own autoscaler) still carry it: readers accept both,
+/// writers only write `KIND_KEY`.
+pub(super) const LEGACY_KIND_KEY: &str = "nixbot-worker";
 /// Pool name of nixbot's autoscaled pool, the historic default.
 pub(super) const NIXBOT_POOL: &str = "nixbot";
 
@@ -77,8 +81,15 @@ impl<'a> Pools<'a> {
     }
 }
 
+/// The worker's kind label, under its current or its former key.
+fn kind_label(metadata: &Map<String, Value>) -> Option<&str> {
+    [KIND_KEY, LEGACY_KIND_KEY]
+        .into_iter()
+        .find_map(|key| metadata.get(key).and_then(Value::as_str))
+}
+
 fn from_metadata(metadata: &Map<String, Value>) -> Option<Kind> {
-    let kind = metadata.get(KIND_KEY).and_then(Value::as_str);
+    let kind = kind_label(metadata);
     if kind == Some("adhoc") {
         return Some(Kind::Adhoc);
     }
@@ -147,6 +158,32 @@ mod tests {
         );
         assert_eq!(
             pools.classify("whatever", &meta(&[("nixbot-worker", "adhoc")])),
+            Some(Kind::Adhoc)
+        );
+    }
+
+    #[test]
+    fn the_kind_is_read_under_its_new_and_its_former_key() {
+        let cfg = settings();
+        let pools = Pools::from_settings(&cfg).unwrap();
+        for key in [KIND_KEY, LEGACY_KIND_KEY] {
+            assert_eq!(
+                pools.classify("whatever", &meta(&[(key, "adhoc")])),
+                Some(Kind::Adhoc),
+                "{key}"
+            );
+            assert_eq!(
+                pools.classify("whatever", &meta(&[(key, "circus-pool")])),
+                Some(Kind::Pool("circus".into())),
+                "{key}"
+            );
+        }
+        // The new key wins when a server carries both.
+        assert_eq!(
+            pools.classify(
+                "whatever",
+                &meta(&[(KIND_KEY, "adhoc"), (LEGACY_KIND_KEY, "circus-pool")])
+            ),
             Some(Kind::Adhoc)
         );
     }

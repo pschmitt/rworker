@@ -269,7 +269,7 @@ pub(super) fn up(cfg: &Value, args: Args<'_>) -> Result<Value, String> {
     let expires = (epoch() + ttl as f64) as i64;
     let owner = args.owner.unwrap_or_default();
     let mut metadata: Map<String, Value> = [
-        ("nixbot-worker", "adhoc".into()),
+        (super::pools::KIND_KEY, "adhoc".into()),
         ("expires_at", expires.to_string()),
         ("created_at", (epoch() as i64).to_string()),
         ("max_lifetime", lifetime.to_string()),
@@ -446,11 +446,31 @@ pub(super) fn finish_boot(
     Ok(())
 }
 
+/// What a worker prints to its serial console before the public part of its
+/// SSH host key. Images built before the rename print the second one; new
+/// images print only the first.
+const HOST_KEY_MARKERS: [&str; 2] = ["RWORKER-HOSTKEY", "NIXBOT-WORKER-HOSTKEY"];
+
+/// The host key a console log announces, from the last such line.
+fn host_key_from_console(console: &str) -> Option<&str> {
+    console
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let line = line.trim();
+            HOST_KEY_MARKERS
+                .iter()
+                .find_map(|marker| line.strip_prefix(marker)?.strip_prefix(' '))
+        })
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+}
+
 /// Lines a console may show that must not reach logs: tokens, keys and
 /// passwords from cloud-init or services. The worker's public host key
 /// line is fine.
 fn secret_line(line: &str) -> bool {
-    if line.contains("NIXBOT-WORKER-HOSTKEY") {
+    if HOST_KEY_MARKERS.iter().any(|marker| line.contains(marker)) {
         return false;
     }
     let lower = line.to_ascii_lowercase();
@@ -612,12 +632,7 @@ pub(super) fn boot_status(
     if status == "ACTIVE" {
         let output = compute.command(&["console", "log", "show", "--lines", "400", "--", id])?;
         let output = String::from_utf8_lossy(&output);
-        let key = output
-            .lines()
-            .rev()
-            .find_map(|line| line.trim().strip_prefix("NIXBOT-WORKER-HOSTKEY "))
-            .map(str::trim)
-            .filter(|key| !key.is_empty());
+        let key = host_key_from_console(&output);
         stage = "ACTIVE · booting";
         if let Some(key) = key {
             stage = "ACTIVE · joining overlay";
@@ -640,10 +655,25 @@ pub(super) fn boot_status(
 
 #[cfg(test)]
 mod boot_diagnostics_tests {
-    use super::secret_line;
+    use super::{host_key_from_console, secret_line};
+
+    #[test]
+    fn the_host_key_marker_is_read_under_both_names() {
+        let new = "boot\nRWORKER-HOSTKEY ssh-ed25519 NEW\n[ OK ] done";
+        let old = "boot\nNIXBOT-WORKER-HOSTKEY ssh-ed25519 OLD\n";
+        assert_eq!(host_key_from_console(new), Some("ssh-ed25519 NEW"));
+        assert_eq!(host_key_from_console(old), Some("ssh-ed25519 OLD"));
+        // The last announcement wins, whichever name it uses.
+        let both = "NIXBOT-WORKER-HOSTKEY ssh-ed25519 OLD\nRWORKER-HOSTKEY ssh-ed25519 NEW\n";
+        assert_eq!(host_key_from_console(both), Some("ssh-ed25519 NEW"));
+        assert_eq!(host_key_from_console("RWORKER-HOSTKEY \n"), None);
+        assert_eq!(host_key_from_console("RWORKER-HOSTKEYS x\n"), None);
+        assert_eq!(host_key_from_console("no marker here\n"), None);
+    }
 
     #[test]
     fn console_secrets_are_filtered_but_the_host_key_stays() {
+        assert!(!secret_line("RWORKER-HOSTKEY ssh-ed25519 AAAA"));
         assert!(!secret_line("NIXBOT-WORKER-HOSTKEY ssh-ed25519 AAAA"));
         assert!(secret_line("netbird_setup_key: ABC"));
         assert!(secret_line("Using token=deadbeef"));

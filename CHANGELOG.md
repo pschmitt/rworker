@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The leftover nixbot names are gone: worker images now print `RWORKER-HOSTKEY` to the serial console, and rworker labels the workers it creates with the `rworker-kind` metadata key. Both are still read under their former names (`NIXBOT-WORKER-HOSTKEY`, `nixbot-worker`), so existing images and servers keep working; anything outside this repository that greps the console for the old marker or reads the old metadata key should accept both.
+
 - The control socket now takes the caller's account from the kernel (`SO_PEERCRED`) instead of trusting the `--owner` a client sends: a request can only create, edit or delete workers in its own name (`USER@DEVICE` with the connecting user), and leaving `--owner` out no longer skips the check. Root, the service account and the web console's account may still act for any owner; `--force` still overrides a mismatch. A client whose local user name differs from its account on the controller is refused.
 
 - A control request whose client went away, or that was stopped, now cleans up after itself: the controller sends it SIGTERM and waits up to 20 seconds before it kills it, `rworker server ... up` deletes the half-created worker and exits, and the builder gateway records a pending lease before creating a worker, so a gateway that dies mid-creation no longer leaves an orphan (the next session or the reaper deletes it). A client whose SSH session ends is noticed too.
