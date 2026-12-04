@@ -28,6 +28,8 @@
 - The inventory snapshots and the event history are written through a buffer, which cuts the write calls on large fleets.
 
 - A worker without a recorded expiry is now deleted at its maximum lifetime instead of living forever.
+- A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
+
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
 
 - The web console shows archived job logs again: a per-worker log stream with no live log falls back to the archive instead of waiting forever.

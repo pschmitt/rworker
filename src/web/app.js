@@ -142,16 +142,29 @@ function connection(label, kind = "") {
 
 async function request(path, data) {
   const access = state.token;
-  const response = await fetch("/v1/ui/" + path, {
-    method: data ? "POST" : "GET",
-    headers: {
-      ...(access ? { Authorization: "Bearer " + access } : {}),
-      ...(data ? { "Content-Type": "application/json" } : {}),
-    },
-    body: data ? JSON.stringify(data) : undefined,
-    cache: "no-store",
-    redirect: "manual",
-  });
+  // A hung controller must not leave `loading` set forever. Mutations run
+  // real commands (up to 15 min on the controller) and get longer.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), data ? 960000 : 45000);
+  let response;
+  try {
+    response = await fetch("/v1/ui/" + path, {
+      method: data ? "POST" : "GET",
+      headers: {
+        ...(access ? { Authorization: "Bearer " + access } : {}),
+        ...(data ? { "Content-Type": "application/json" } : {}),
+      },
+      body: data ? JSON.stringify(data) : undefined,
+      cache: "no-store",
+      redirect: "manual",
+      signal: abort.signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("The controller did not respond in time.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   if (response.type === "opaqueredirect") {
     throw new Error("Your sign-in session expired. Reload to sign in again.");
   }
