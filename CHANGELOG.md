@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `exec` exits 1 when a `--fetch` fails after a successful command (with `fetch_failed` in `--json`, and `--keep-on-failure` keeps the worker), and a SIGTERM reaches the running command, so `timeout` or `kill` deletes the worker right away instead of after the command ends.
+
 - The web console's update socket requires the console token (or the proxy user) like the log and terminal sockets, and at most 32 are open at a time.
 
 - The controller validates `up --ssh-key` itself instead of trusting the client, so key options or extra lines cannot reach the worker's authorized_keys.

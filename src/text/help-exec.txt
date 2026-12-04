@@ -10,10 +10,13 @@ Status messages go to stderr, the command's output to stdout.
   --sync SRC[:DEST]      rsync SRC to the worker before running (DEST
                          defaults to SRC's basename); repeatable
   --fetch REMOTE[:LOCAL] rsync REMOTE (relative to rworker's home) back
-                         afterwards, even if CMD failed; repeatable
+                         afterwards, even if CMD failed; repeatable. A
+                         failed fetch makes a successful run exit 1
   --keep                 do not delete the worker
-  --keep-on-failure      keep it only when CMD fails (for debugging)
-  --json                 print {name, exit_code, stdout, stderr} instead
+  --keep-on-failure      keep it only when CMD or a fetch fails (for
+                         debugging)
+  --json                 print {name, exit_code, stdout, stderr, kept,
+                         fetch_failed} instead
 
   --extra-ssh-key KEY  authorize an additional Ed25519 or RSA public key (repeatable)
 

@@ -54,10 +54,33 @@ pub fn capture_with_input(ctx: &Ctx, cmd: &mut Command, input: &[u8]) -> R<(i32,
     ))
 }
 
+/// Wait for CHILD, passing on a trapped SIGTERM. The terminal sends SIGINT
+/// to the child itself, but `kill` or `timeout` only signals us: without
+/// this, a trapped SIGTERM waited for the remote command to finish.
+pub fn wait(child: &mut std::process::Child) -> std::io::Result<ExitStatus> {
+    let mut forwarded = false;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if !forwarded && crate::signals::pending() == Some(libc::SIGTERM) {
+            forwarded = true;
+            if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: the child has not been reaped, so the PID is ours.
+                unsafe {
+                    libc::kill(pid, libc::SIGTERM);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Run with stdout and stderr where they are (stderr muted if asked).
 pub fn run(ctx: &Ctx, cmd: &mut Command) -> R<i32> {
     cmd.stderr(ctx.child_stderr());
-    let st = cmd.status().map_err(|e| spawn_failed(ctx, cmd, &e))?;
+    let mut child = cmd.spawn().map_err(|e| spawn_failed(ctx, cmd, &e))?;
+    let st = wait(&mut child).map_err(|e| spawn_failed(ctx, cmd, &e))?;
     Ok(code_of(st))
 }
 
@@ -77,7 +100,7 @@ pub fn run_with_input(ctx: &Ctx, cmd: &mut Command, input: &[u8]) -> R<i32> {
             let _ = stdin.write_all(&data);
         });
     }
-    let st = child.wait().map_err(|e| spawn_failed(ctx, cmd, &e))?;
+    let st = wait(&mut child).map_err(|e| spawn_failed(ctx, cmd, &e))?;
     Ok(code_of(st))
 }
 

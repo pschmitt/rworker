@@ -140,6 +140,9 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         }
     };
     let name = need("name")?;
+    // Delete the worker however we leave (also Ctrl-C), unless asked not to.
+    signals::trap();
+    let mut cleanup = Cleanup::new(ctx, name.clone(), keep);
     let ip = need("ip")?;
     ctx.err(&format!(
         "{} {} is {}",
@@ -148,9 +151,6 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         paint(ctx, "1;32", "READY")
     ));
     let opts = state::ssh_opts(ctx, &name);
-    // Delete the worker however we leave (also Ctrl-C), unless asked not to.
-    signals::trap();
-    let mut cleanup = Cleanup::new(ctx, name.clone(), keep);
 
     for item in &syncs {
         let (src, dest) = match item.split_once(':') {
@@ -188,11 +188,28 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
     ));
     let archive = info["archive_logs"] == true;
     let (rc, stdout, stderr) = if json {
-        let o = ssh.output().map_err(|e| {
-            ctx.err(&format!("{}: ssh: {e}", ctx.me));
-            Fail(1)
-        })?;
-        (proc::code_of(o.status), o.stdout, o.stderr)
+        let mut child = ssh
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                ctx.err(&format!("{}: ssh: {e}", ctx.me));
+                Fail(1)
+            })?;
+        let mut stdout = child.stdout.take().ok_or(Fail(1))?;
+        let mut stderr = child.stderr.take().ok_or(Fail(1))?;
+        std::thread::scope(|scope| {
+            let read = |pipe: &mut dyn std::io::Read| {
+                let mut bytes = Vec::new();
+                pipe.read_to_end(&mut bytes).map(|_| bytes)
+            };
+            let out = scope.spawn(move || read(&mut stdout));
+            let err = scope.spawn(move || read(&mut stderr));
+            let status = proc::wait(&mut child).map_err(|_| Fail(1))?;
+            let stdout = out.join().map_err(|_| Fail(1))?.map_err(|_| Fail(1))?;
+            let stderr = err.join().map_err(|_| Fail(1))?.map_err(|_| Fail(1))?;
+            Ok((proc::code_of(status), stdout, stderr))
+        })?
     } else if archive {
         let mut child = ssh
             .stdout(Stdio::piped())
@@ -211,7 +228,7 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
             let err = scope.spawn(move || {
                 super::log_cache::stream_tail(stderr, Some(std::io::stderr().lock()))
             });
-            let status = child.wait().map_err(|_| Fail(1))?;
+            let status = proc::wait(&mut child).map_err(|_| Fail(1))?;
             let stdout = out.join().map_err(|_| Fail(1))?.map_err(|_| Fail(1))?;
             let stderr = err.join().map_err(|_| Fail(1))?.map_err(|_| Fail(1))?;
             Ok((proc::code_of(status), stdout, stderr))
@@ -240,6 +257,7 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
     }
     interrupted()?;
 
+    let mut fetch_failed = false;
     for item in &fetches {
         let (remote_path, local) = match item.split_once(':') {
             Some((r, l)) => (r.to_string(), l.to_string()),
@@ -269,6 +287,7 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
             ));
         } else {
             ctx.err(&format!("Could not fetch {remote_path}"));
+            fetch_failed = true;
         }
     }
 
@@ -279,19 +298,28 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
             paint::vm(ctx, &name),
             ctx.me
         ));
+    } else if fetch_failed && keep_failed {
+        cleanup.keep = true;
+        ctx.err(&format!(
+            "A fetch failed; keeping {}: {} ssh {name}",
+            paint::vm(ctx, &name),
+            ctx.me
+        ));
     }
+
     if json {
         crate::ctx::json_out(
             ctx,
             &jq::pretty(&json!({
                 "name": name, "exit_code": rc,
                 "stdout": String::from_utf8_lossy(&stdout), "stderr": String::from_utf8_lossy(&stderr),
-                "kept": cleanup.keep,
+                "kept": cleanup.keep, "fetch_failed": fetch_failed,
             })),
         );
     }
     drop(cleanup);
-    crate::ctx::status(rc)
+    // A build whose results did not come back has not succeeded.
+    crate::ctx::status(if rc == 0 && fetch_failed { 1 } else { rc })
 }
 
 fn redirect_stdout_null() -> i32 {
