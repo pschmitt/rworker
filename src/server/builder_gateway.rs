@@ -496,6 +496,124 @@ fn hosted_up(
     }
 }
 
+/// What a session needs from the outside world: probing and ending a lease,
+/// leasing a worker and talking to its Nix daemon. A trait so that tests need
+/// no SSH, no cloud and no pipeline.
+trait Workers {
+    fn ready(&self, settings: &Value, lease: &Value) -> bool;
+
+    fn remove(
+        &self,
+        settings: &Value,
+        directory: &Path,
+        lease: &Value,
+    ) -> Result<(), Box<dyn std::error::Error>>;
+
+    /// Lease a new worker for `target`.
+    fn provision(
+        &self,
+        settings: &Value,
+        target: &Target,
+        ttl: &str,
+        owner: &str,
+    ) -> Result<Value, Box<dyn std::error::Error>>;
+
+    /// Serve the Nix daemon of the leased worker on this process's stdio.
+    fn serve(
+        &self,
+        settings: &Value,
+        lease: &Value,
+        ip: IpAddr,
+        key: &str,
+    ) -> Result<i32, Box<dyn std::error::Error>>;
+}
+
+struct Live;
+
+impl Workers for Live {
+    fn ready(&self, settings: &Value, lease: &Value) -> bool {
+        ready(settings, lease)
+    }
+
+    fn remove(
+        &self,
+        settings: &Value,
+        directory: &Path,
+        lease: &Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        remove(settings, directory, lease)
+    }
+
+    fn provision(
+        &self,
+        settings: &Value,
+        target: &Target,
+        ttl: &str,
+        owner: &str,
+    ) -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(match target {
+            Target::Hosted(profile) => {
+                let lease = hosted_up(settings, profile, ttl, owner)?;
+                inventory_cache::invalidate_current();
+                lease
+            }
+            Target::OpenStack(profile) => {
+                let public_key = controller_public_key(settings)?;
+                let profile = profile.as_str();
+                let args = [
+                    "--profile",
+                    profile,
+                    "--ttl",
+                    ttl,
+                    "--owner",
+                    owner,
+                    "--ssh-key",
+                    &public_key,
+                    "--no-niks3-token",
+                    "--meta",
+                    &format!("topic={}", topic(owner, profile)),
+                    "--meta",
+                    &format!("agent={AGENT}"),
+                ]
+                .map(str::to_owned);
+                let mut lease = up::up(settings, up::Args::parse(&args)?)?;
+                // Retain the connection details, without writing the full up response.
+                lease = json!({
+                    "name": lease["name"], "ip": lease["ip"],
+                    "host_key": lease["host_key"], "expires_at": lease["expires_at"],
+                    "owner": owner, "profile": profile, "created_at": jiff::Timestamp::now().to_string(),
+                });
+                inventory_cache::invalidate_current();
+                lease
+            }
+        })
+    }
+
+    fn serve(
+        &self,
+        settings: &Value,
+        lease: &Value,
+        ip: IpAddr,
+        key: &str,
+    ) -> Result<i32, Box<dyn std::error::Error>> {
+        let result = match lease["port"].as_u64() {
+            Some(port) if hosted(lease) => {
+                let user = crate::worker_user::login_user(lease["user"].as_str(), true);
+                worker_ssh::daemon_stdio_at(
+                    settings,
+                    ip,
+                    u16::try_from(port)?,
+                    user,
+                    key,
+                    &hosted_daemon(user),
+                )
+            }
+            _ => worker_ssh::daemon_stdio(settings, ip, key),
+        };
+        result.map_err(Into::into)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn session(
     settings: &Value,
@@ -505,55 +623,23 @@ fn session(
     ttl: &str,
     idle_seconds: u64,
     owner: &str,
+    workers: &impl Workers,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     let gate = lock(&directory.join("state.lock"), libc::LOCK_EX)?;
     let mut current = load(directory)?;
     if let Some(lease) = &current
         && let Some(_idle) = idle_lock(directory)?
-        && (expired(lease, idle_seconds) || !ready(settings, lease))
+        && (expired(lease, idle_seconds) || !workers.ready(settings, lease))
     {
         if expired(lease, idle_seconds) && lease["logs_pending"] != false {
             archive_logs(settings, base, lease);
         }
-        remove(settings, directory, lease)?;
+        workers.remove(settings, directory, lease)?;
         current = None;
     }
-    let mut lease = match (current, target) {
-        (Some(lease), _) => lease,
-        (None, Target::Hosted(profile)) => {
-            let lease = hosted_up(settings, profile, ttl, owner)?;
-            inventory_cache::invalidate_current();
-            lease
-        }
-        (None, Target::OpenStack(profile)) => {
-            let public_key = controller_public_key(settings)?;
-            let profile = profile.as_str();
-            let args = [
-                "--profile",
-                profile,
-                "--ttl",
-                ttl,
-                "--owner",
-                owner,
-                "--ssh-key",
-                &public_key,
-                "--no-niks3-token",
-                "--meta",
-                &format!("topic={}", topic(owner, profile)),
-                "--meta",
-                &format!("agent={AGENT}"),
-            ]
-            .map(str::to_owned);
-            let mut lease = up::up(settings, up::Args::parse(&args)?)?;
-            // Retain the connection details, without writing the full up response.
-            lease = json!({
-                "name": lease["name"], "ip": lease["ip"],
-                "host_key": lease["host_key"], "expires_at": lease["expires_at"],
-                "owner": owner, "profile": profile, "created_at": jiff::Timestamp::now().to_string(),
-            });
-            inventory_cache::invalidate_current();
-            lease
-        }
+    let mut lease = match current {
+        Some(lease) => lease,
+        None => workers.provision(settings, target, ttl, owner)?,
     };
     lease["last_use"] = json!(now());
     save(directory, &lease)?;
@@ -573,27 +659,14 @@ fn session(
     drop(gate);
 
     let (ip, key) = connection(&lease)?;
-    let result = match lease["port"].as_u64() {
-        Some(port) if hosted(&lease) => {
-            let user = crate::worker_user::login_user(lease["user"].as_str(), true);
-            worker_ssh::daemon_stdio_at(
-                settings,
-                ip,
-                u16::try_from(port)?,
-                user,
-                key,
-                &hosted_daemon(user),
-            )
-        }
-        _ => worker_ssh::daemon_stdio(settings, ip, key),
-    };
+    let result = workers.serve(settings, &lease, ip, key);
 
     let _gate = lock(&directory.join("state.lock"), libc::LOCK_EX)?;
     lease["logs_pending"] = json!(true);
     lease["last_use"] = json!(now());
     save(directory, &lease)?;
     drop(active);
-    Ok(result?)
+    result
 }
 
 fn reap(
@@ -694,6 +767,7 @@ pub(crate) fn run(ctx: &Ctx, args: &[String]) -> R {
             ttl,
             idle_seconds,
             &owner,
+            &Live,
         )
     };
     match run() {
