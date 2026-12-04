@@ -245,3 +245,30 @@ draws.
 | `RWORKER_AWS_CREDENTIALS_FILE` | AWS credentials file `setup nix` (and `setup nix-cache`) reads its profiles from (else `AWS_SHARED_CREDENTIALS_FILE`, else `~/.aws/credentials`) |
 | `RWORKER_SSH_CONTROL_MASTER=0` | No shared SSH connection to the control host |
 | `NO_COLOR` | No colors, also not in help |
+| `RWORKER_LOCAL=1` | Run the job commands on this machine instead of a worker, like `--local` |
+| `RWORKER_JOBS_DIR` | Job directory the job manager uses (set on workers; `/var/lib/rworker/jobs`, else `~/.local/state/rworker/jobs`) |
+| `RWORKER_LOG_CACHE_READ` | Prefer the retained log snapshot to a live read, as `logs --cached` does |
+| `RWORKER_LOG_CACHE_IDENTITY` | Private key the log collector uses for worker SSH, kept apart from interactive SSH |
+| `RWORKER_BUILDER_HOST` | Gateway host of `setup nix builder` without a worker name (default: the control host) |
+| `RWORKER_BUILDER_HOST_KEY` | Base64 public host key line of that gateway (default: looked up in `known_hosts`) |
+| `RWORKER_BUILDER_IDENTITY` | Private key of the local Nix daemon for that gateway (default `-`: the daemon's own) |
+| `RWORKER_API_URL` | HTTPS origin of the control host's inventory API, for the TUI and `ls -w` over mutual TLS |
+| `RWORKER_API_CURL_CONFIG` | curl configuration file with the client certificate options for `RWORKER_API_URL` |
+| `RWORKER_UNENCRYPTED_PROFILES` | In CI: lease profiles that skip storage encryption (see the GitHub Actions and GitLab CI pages) |
+| `RWORKER_TAILSCALE_PROXY`, `RWORKER_NETBIRD_PROXY` | Set in CI jobs with a mesh: proxy URLs to reach the overlay network ([CI mesh](ci-mesh.md)) |
+
+On a controller the NixOS module's wrapper also sets `RWORKER_CONTROL_SOCKET`
+(talk to the local control socket instead of SSH to the control host),
+`RWORKER_CONTROL_SSH_COMPAT` (accept `rworker ACTION` over SSH),
+`RWORKER_BUILDER_ARCHIVE` (read builder history from the controller) and
+`RWORKER_LOG_ARCHIVE_LIMITS` (`DAYS:MIB:JOB_MIB` for the log archive). Home
+Manager's `programs.rworker` sets the client ones as wrapper defaults; a
+variable set by hand still wins. The controller's own services read further
+`RWORKER_*` variables that the module sets; do not set them yourself.
+
+## The short option `-n`
+
+`-n` is not one option. It is a number of seconds for the refresh interval
+(`ls -w`, `jobs -w`, `tui`), a number of lines for `wait`, and a dry run for
+`setup` and `prune`. Spell out `--interval`, `--lines` or `--dry-run` in
+scripts, so a changed meaning can never delete a worker.
