@@ -696,7 +696,24 @@ async fn cached_workers(headers: &HeaderMap, dir: PathBuf) -> Response {
     })
     .await;
     match snapshot {
-        Ok(Some(payload)) => reply(StatusCode::OK, payload),
+        Ok(Some(payload)) => {
+            // The console revalidates with If-None-Match, so a poll that finds
+            // nothing new costs no body.
+            let tag = super::inventory_api::entity_tag(&payload.to_string());
+            let mut response = if super::inventory_api::not_modified(headers, &tag) {
+                (
+                    StatusCode::NOT_MODIFIED,
+                    [(header::CACHE_CONTROL, "no-store")],
+                )
+                    .into_response()
+            } else {
+                reply(StatusCode::OK, payload)
+            };
+            if let Ok(value) = header::HeaderValue::from_str(&tag) {
+                response.headers_mut().insert(header::ETAG, value);
+            }
+            response
+        }
         _ => failure((StatusCode::BAD_GATEWAY, "Could not read worker history.")),
     }
 }

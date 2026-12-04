@@ -149,16 +149,8 @@ async fn inventory(dir: PathBuf, headers: HeaderMap, name: Option<String>) -> Re
         workers = worker.take();
     }
     let body = workers.to_string();
-    let mut hash = DefaultHasher::new();
-    body.hash(&mut hash);
-    let tag = format!("W/\"{:016x}\"", hash.finish());
-    let unchanged = headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value.split(',').map(str::trim).any(|candidate| {
-                candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == &tag[2..]
-            })
-        })
-    });
+    let tag = entity_tag(&body);
+    let unchanged = not_modified(&headers, &tag);
     let mut response = if unchanged {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
@@ -178,6 +170,24 @@ async fn inventory(dir: PathBuf, headers: HeaderMap, name: Option<String>) -> Re
         header::HeaderValue::from_str(&age.as_millis().to_string()).expect("decimal age"),
     );
     response
+}
+
+/// A weak ETag for BODY, shared by every endpoint that revalidates.
+pub(super) fn entity_tag(body: &str) -> String {
+    let mut hash = DefaultHasher::new();
+    body.hash(&mut hash);
+    format!("W/\"{:016x}\"", hash.finish())
+}
+
+/// Whether the request's If-None-Match already names TAG.
+pub(super) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value.split(',').map(str::trim).any(|candidate| {
+                candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == &tag[2..]
+            })
+        })
+    })
 }
 
 fn error(status: StatusCode, message: &str) -> Response {

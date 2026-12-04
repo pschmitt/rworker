@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The web console no longer polls the worker list every 5 seconds while its update socket is connected; it polls only while the socket is down, and an unchanged list is answered with 304 Not Modified.
+
 - The web console compresses its page, scripts, styles and JSON replies with gzip or Brotli when the browser accepts it; WebSocket streams are left alone.
 
 - The web console no longer allows inline styles: the SSH terminal now runs in its own page, framed by the console, which is the only page with a relaxed style policy, and xterm.js is loaded only when a terminal is opened. All security headers are now set in one place.

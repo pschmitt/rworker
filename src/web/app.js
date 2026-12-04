@@ -53,6 +53,10 @@ const state = {
   logsWorker: "", logsJob: "", logsJobs: null, logsKey: "",
 };
 let stream;
+// True while the update socket is open: only then is polling unnecessary.
+let streamLive = false;
+// The last workers answer and its ETag, for If-None-Match.
+let workersCache = null;
 let logSocket;
 let logRetryAt = 0;
 // Reconnect delays double up to 30 s and start over after a message.
@@ -149,12 +153,14 @@ async function request(path, data) {
   // real commands (up to 15 min on the controller) and get longer.
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), data ? 960000 : 45000);
+  const cached = path === "workers" && workersCache?.access === access ? workersCache : null;
   let response;
   try {
     response = await fetch("/v1/ui/" + path, {
       method: data ? "POST" : "GET",
       headers: {
         ...(access ? { Authorization: "Bearer " + access } : {}),
+        ...(cached ? { "If-None-Match": cached.tag } : {}),
         ...(data ? { "Content-Type": "application/json" } : {}),
       },
       body: data ? JSON.stringify(data) : undefined,
@@ -175,13 +181,21 @@ async function request(path, data) {
     if (state.token === access) lock();
     throw new Error("Enter the console access token.");
   }
+  if (response.status === 304 && cached) {
+    state.inventoryStale = cached.stale;
+    return cached.data;
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const failure = new Error(payload.error || "The controller did not respond.");
     failure.status = response.status;
     throw failure;
   }
-  if (path === "workers") state.inventoryStale = Boolean(payload.stale);
+  if (path === "workers") {
+    state.inventoryStale = Boolean(payload.stale);
+    const tag = response.headers.get("ETag");
+    workersCache = tag ? { tag, access, data: payload.data, stale: state.inventoryStale } : null;
+  }
   return payload.data;
 }
 
@@ -191,6 +205,7 @@ function lock() {
   closeMenu();
   state.authenticated = false;
   state.token = "";
+  workersCache = null;
   try { sessionStorage.removeItem("rworker.operator"); } catch { /* Storage disabled. */ }
   state.rows = {};
   state.selected = null;
@@ -206,6 +221,7 @@ function lock() {
   detailRequest++;
   stream?.close();
   stream = undefined;
+  streamLive = false;
   $("console").hidden = true;
   $("toolbar").hidden = true;
   $("login").hidden = false;
@@ -3349,7 +3365,13 @@ function followInventory() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(url);
   stream = socket;
-  socket.onopen = () => { if (state.token) socket.send(state.token); };
+  socket.onopen = () => {
+    if (state.token) socket.send(state.token);
+    streamLive = true;
+    // Catch up on what changed while the socket was down.
+    refresh();
+    refreshJobs();
+  };
   socket.onmessage = ({data}) => {
     inventoryBackoff = 2000;
     if (data === "updated" && (state.view === "workers" || state.view === "jobs")) refresh();
@@ -3359,6 +3381,7 @@ function followInventory() {
   socket.onclose = (event) => {
     if (stream !== socket) return;
     stream = undefined;
+    streamLive = false;
     if (event.code === 4401) {
       lock();
       return;
@@ -3474,9 +3497,11 @@ for (const dialog of document.querySelectorAll("dialog:not(#terminal-dialog)")) 
 }
 narrow.addEventListener("change", () => { detailPanel(); lastRenderKey = ""; render(); });
 window.addEventListener("hashchange", navigate);
+// Workers follow the update socket. This timer keeps relative times current
+// and polls only as a fallback while the socket is down.
 setInterval(() => {
   if (!state.authenticated || document.hidden) return;
-  if (state.view !== "profiles") refresh();
+  if (state.view !== "profiles" && !streamLive) refresh();
   else render();
 }, 5000);
 // Job lists follow the "jobs" messages of the update socket; this timer
