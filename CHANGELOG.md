@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- A worker whose OpenStack create response cannot be read is deleted instead of being left running untracked.
+
 - CI leases whose dispatch never returned a run end when they expire instead of staying listed forever.
 
 - The controller counts and creates ad-hoc workers under a lock, so concurrent `up` calls no longer overshoot `adhocMax`, and accepts the optional settings `adhocFlavors` (allowed flavors) and `adhocMaxDisk` (largest disk in GiB).

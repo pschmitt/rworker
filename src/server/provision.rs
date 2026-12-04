@@ -304,9 +304,21 @@ pub(super) fn create(
             request.name, request.flavor
         );
         let output = compute.command(&args)?;
-        let server: Value =
-            serde_json::from_slice(&output).map_err(|_| "Invalid created server response")?;
-        Ok((setting(&server, "id")?.to_owned(), metadata))
+        let id = serde_json::from_slice::<Value>(&output)
+            .ok()
+            .and_then(|server| server["id"].as_str().map(str::to_owned));
+        let Some(id) = id else {
+            // The server exists, but nothing would track it: delete it by
+            // name rather than leave it running until someone notices.
+            if let Err(error) = compute.command(&["server", "delete", "--", request.name]) {
+                eprintln!(
+                    "deleting {} after an unreadable create response: {error}",
+                    request.name
+                );
+            }
+            return Err("Invalid created server response".into());
+        };
+        Ok((id, metadata))
     })();
     if result.is_err() {
         if let Ok((key_id, _)) = &netbird_key {
