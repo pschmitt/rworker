@@ -32,7 +32,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
     delete. `autoscale.rs:474` couples the ad-hoc reap to pool scaling.
   - Fix: log and continue per worker. With unknown demand, don't scale up,
     but keep processing drains and expiry.
-- [ ] **Process death mid-flow orphans workers.**
+- [x] **Process death mid-flow orphans workers.**
   - `builder_gateway.rs:547-559` saves the lease only after `up::up`
     returns.
   - `socket.rs:204` SIGKILLs the child, so `up` cannot clean up.
@@ -124,7 +124,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 
 ### Packaging
 
-- [ ] **No systemd hardening on any unit** (`nix/server-module.nix`,
+- [x] **No systemd hardening on any unit** (`nix/server-module.nix`,
   `nix/worker/control.nix`). This includes the public runner API, the web
   console (which holds the operator's SSH identity) and the builder gateway.
   Add a shared hardening attrset: `NoNewPrivileges`, `ProtectSystem=strict`,
@@ -176,9 +176,10 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   (`reaper.rs:45`).
 - [x] Wrap the large `serde_json::to_writer` calls in `BufWriter`
   (`inventory_cache.rs:147`, `event_history.rs:112`).
-- [ ] Ownership is self-asserted (`selection.rs:39-48`). If the socket is
+- [x] Ownership is self-asserted (`selection.rs:39-48`). If the socket is
   ever shared, derive the owner from `SO_PEERCRED`.
-  By design for now: the socket is not shared.
+  Done: the control socket passes the peer account to the request, which
+  may act only as that account (root, the service and the console excepted).
 
 ### Web console
 
@@ -334,7 +335,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 - [x] `server-module` is evaluated twice (`packages` and `checks` in
   `flake.nix`). Drop `nixbot.toml` if nixbot is retired.
   `nixbot.toml` stays: nixbot is still in use.
-- [ ] Rename the leftover nixbot markers (`NIXBOT-WORKER-HOSTKEY`,
+- [x] Rename the leftover nixbot markers (`NIXBOT-WORKER-HOSTKEY`,
   `nixbot-worker` metadata) in one coordinated change.
 
 ### Structure and tests
