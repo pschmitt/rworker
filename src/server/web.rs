@@ -39,6 +39,7 @@ const MODULES: &[(&str, &str)] = &[
     ("palette.js", include_str!("../web/modules/palette.js")),
     ("term.js", include_str!("../web/modules/term.js")),
     ("net.js", include_str!("../web/modules/net.js")),
+    ("channel.js", include_str!("../web/modules/channel.js")),
     ("rowcache.js", include_str!("../web/modules/rowcache.js")),
 ];
 
@@ -302,35 +303,44 @@ async fn updates(
             if check.is_err() && !log_stream::authenticate(&mut socket).await {
                 return;
             }
-            super::inventory_api::stream_inventory(dir, false, Some(jobs_signal()), socket).await;
+            super::inventory_api::stream_inventory(dir, false, Some(signals()), socket).await;
         })
         .into_response()
 }
 
-/// A counter bumped on every job event the collector records (for all
-/// workers it can reach, pools included). Each console's update socket
-/// turns a bump into a "jobs" message.
-fn jobs_signal() -> tokio::sync::watch::Receiver<u64> {
-    static SIGNAL: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
-        std::sync::OnceLock::new();
-    SIGNAL
-        .get_or_init(|| {
-            let (sender, _) = tokio::sync::watch::channel(0);
-            if let Some(dir) = crate::event_history::directory() {
-                let events = sender.clone();
-                std::thread::spawn(move || {
-                    let cursor = crate::event_history::latest_id(&dir).unwrap_or(0);
-                    let _ = crate::event_history::watch(&dir, cursor, |event| {
-                        if event.is_some_and(|event| event.kind.starts_with("job-")) {
-                            events.send_modify(|count| *count += 1);
+/// What the update sockets of all consoles listen to. One counter is bumped
+/// on every job event the collector records (for all workers it can reach,
+/// pools included), one on every event, and creates keep their own.
+fn signals() -> super::inventory_api::Signals {
+    static SIGNALS: std::sync::OnceLock<(
+        tokio::sync::watch::Sender<u64>,
+        tokio::sync::watch::Sender<u64>,
+    )> = std::sync::OnceLock::new();
+    let (jobs, events) = SIGNALS.get_or_init(|| {
+        let (jobs, _) = tokio::sync::watch::channel(0);
+        let (events, _) = tokio::sync::watch::channel(0);
+        if let Some(dir) = crate::event_history::directory() {
+            let (jobs, events) = (jobs.clone(), events.clone());
+            std::thread::spawn(move || {
+                let cursor = crate::event_history::latest_id(&dir).unwrap_or(0);
+                let _ = crate::event_history::watch(&dir, cursor, |event| {
+                    if let Some(event) = event {
+                        events.send_modify(|count| *count += 1);
+                        if event.kind.starts_with("job-") {
+                            jobs.send_modify(|count| *count += 1);
                         }
-                        Ok(())
-                    });
+                    }
+                    Ok(())
                 });
-            }
-            sender
-        })
-        .subscribe()
+            });
+        }
+        (jobs, events)
+    });
+    super::inventory_api::Signals {
+        jobs: Some(jobs.subscribe()),
+        events: Some(events.subscribe()),
+        creates: Some(creates::changes()),
+    }
 }
 
 fn automation_auth(headers: &HeaderMap) -> Result<(), Failure> {

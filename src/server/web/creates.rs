@@ -67,6 +67,18 @@ impl Registry {
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry(Vec::new()));
 
+/// Bumped whenever a create starts or ends; the consoles' update sockets
+/// tell their pages to read the list again.
+fn changed() -> &'static tokio::sync::watch::Sender<u64> {
+    static CHANGED: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+        std::sync::OnceLock::new();
+    CHANGED.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+pub(super) fn changes() -> tokio::sync::watch::Receiver<u64> {
+    changed().subscribe()
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -114,6 +126,7 @@ pub(super) fn submit(
         all.prune(create.started_at);
         all.0.push(create.clone());
     }
+    changed().send_modify(|count| *count += 1);
     let id = create.id.clone();
     tokio::spawn(async move {
         let _permit = permit;
@@ -156,6 +169,8 @@ fn finish(id: &str, outcome: Result<String, RunFailure>) {
         }
     }
     all.prune(now());
+    drop(all);
+    changed().send_modify(|count| *count += 1);
 }
 
 /// Running creates first, then the finished ones, newest first.

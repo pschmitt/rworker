@@ -6,17 +6,18 @@ import { detailPanel, loadDetailJobs, renderDetailHead, updateDetail } from "./d
 import { fillLogsPickers } from "./logs.js";
 import { followCreates } from "./forms.js";
 import { lock } from "../app.js";
+import { actionsFor, firstBackoffMs, isSilent, nextBackoff, parseMessage, resyncActions } from "./channel.js";
 
 // When a socket last delivered anything, heartbeats included. Browsers cannot
 // see ping frames, so the servers send a message at least every 20 s and a
 // socket silent for 60 s is treated as dead.
 let streamSeen = 0;
 
-const socketSilence = 60000;
-
-let inventoryBackoff = 2000;
+let inventoryBackoff = firstBackoffMs;
 
 let loading = false;
+
+let refreshAgain = false;
 
 let lastSearchView = "";
 
@@ -106,7 +107,9 @@ function toastEvent(row) {
 }
 
 export async function refresh(manual = false) {
-  if (!state.authenticated || loading) return;
+  if (!state.authenticated) return;
+  // A message that arrives mid-fetch must not be lost: fetch again after.
+  if (loading) { refreshAgain = true; return; }
   loading = true;
   const view = state.view;
   const access = state.token;
@@ -129,7 +132,9 @@ export async function refresh(manual = false) {
       state.rows.workers = await request("workers");
     }
     const stale = state.inventoryStale && view === "workers";
-    connection(stale ? "Cached inventory" : "Live", stale ? "stale" : "online");
+    // Without the event channel nothing refreshes the list by itself.
+    if (!shared.streamLive) connection("Reconnecting\u2026", "stale");
+    else connection(stale ? "Cached inventory" : "Live", stale ? "stale" : "online");
     if (state.selected && detailViews.has(view)) {
       const current = sourceWorker(state.selected.name);
       if (current) {
@@ -148,7 +153,7 @@ export async function refresh(manual = false) {
     if (manual || !state.rows[view]) fail(error.message);
   } finally {
     loading = false;
-    if (state.authenticated && state.view !== view) refresh();
+    if (state.authenticated && (state.view !== view || refreshAgain)) { refreshAgain = false; refresh(); }
   }
 }
 
@@ -162,6 +167,19 @@ export async function loadBackground() {
   if (state.selected) renderDetailHead();
 }
 
+// The console's one event channel: a single WebSocket of typed messages
+// (see channel.js) that replaces the old timers and polling. Whatever
+// happened while it was down is caught up with the ETagged endpoints when it
+// reconnects.
+function resync(actions) {
+  for (const action of actions) {
+    if (action === "workers") refresh();
+    else if (action === "jobs") refreshJobs();
+    else if (action === "events") pollEvents();
+    else if (action === "creates") followCreates(true);
+  }
+}
+
 export function followInventory() {
   if (!state.authenticated || shared.stream) return;
   const url = new URL("/v1/ui/updates", location.href);
@@ -173,16 +191,12 @@ export function followInventory() {
     if (state.token) socket.send(state.token);
     shared.streamLive = true;
     streamSeen = Date.now();
-    // Catch up on what changed while the socket was down.
-    refresh();
-    refreshJobs();
+    resync(resyncActions(state.view));
   };
   socket.onmessage = ({data}) => {
     streamSeen = Date.now();
-    inventoryBackoff = 2000;
-    if (data === "updated" && (state.view === "workers" || state.view === "jobs")) refresh();
-    if (data === "jobs") refreshJobs();
-    if (data === "updated" || data === "jobs") pollEvents();
+    inventoryBackoff = firstBackoffMs;
+    resync(actionsFor(parseMessage(data), state.view));
   };
   socket.onclose = (event) => {
     if (shared.stream !== socket) return;
@@ -192,15 +206,16 @@ export function followInventory() {
       lock();
       return;
     }
+    if (state.authenticated) connection("Reconnecting\u2026", "stale");
     setTimeout(followInventory, inventoryBackoff);
-    inventoryBackoff = Math.min(inventoryBackoff * 2, 30000);
+    inventoryBackoff = nextBackoff(inventoryBackoff);
   };
 }
 
 // Reconnects, with the sockets' usual backoff, when a socket has gone silent
 // (a half-open connection never reports a close).
 function dropIfSilent(socket, seen) {
-  if (!socket || Date.now() - seen <= socketSilence) return;
+  if (!socket || !isSilent(Date.now(), seen)) return;
   const handler = socket.onclose;
   socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
   socket.close();
@@ -212,8 +227,7 @@ setInterval(() => {
   dropIfSilent(shared.logSocket, shared.logSeen);
 }, 10000);
 
-// Job lists follow the "jobs" messages of the update socket; this timer
-// only catches up after a missed message or a reconnect.
+// Job lists follow the "jobs" messages of the event channel.
 let refreshingJobs = false;
 
 export async function refreshJobs() {

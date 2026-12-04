@@ -40,6 +40,62 @@ def verify_log_stream(address, origin, job, expected_opcode, expected):
                 assert received == expected
 
 
+def masked_text(text):
+    """A client text frame (clients must mask)."""
+    payload = text.encode()
+    assert len(payload) < 126
+    mask = os.urandom(4)
+    return bytes([0x81, 0x80 | len(payload)]) + mask + bytes(
+        byte ^ mask[index % 4] for index, byte in enumerate(payload))
+
+
+def open_updates(connection, origin, *headers):
+    nonce = base64.b64encode(os.urandom(16)).decode()
+    connection.sendall((
+        "GET /v1/ui/updates HTTP/1.1\r\n"
+        "Host: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+        f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {nonce}\r\nOrigin: {origin}\r\n"
+        + "".join(f"{header}\r\n" for header in headers) + "\r\n"
+    ).encode())
+    response = connection.makefile("rb")
+    assert response.readline().startswith(b"HTTP/1.1 101")
+    while (line := response.readline()) != b"\r\n":
+        assert line
+    return response
+
+
+def verify_updates_stream(address, origin, token):
+    """The console's one event channel: typed JSON messages, first-message auth."""
+    def connect():
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(5)
+        connection.connect(str(address))
+        return connection
+
+    # A proxy-authenticated console gets typed messages: the heartbeat at
+    # once, and the inventory because the first snapshot is news.
+    with connect() as connection:
+        response = open_updates(connection, origin, "Remote-User: operator")
+        connection.sendall(masked_text(token))
+        seen = set()
+        while not {"heartbeat", "inventory"} <= seen:
+            opcode, size = response.read(2)
+            assert opcode == 0x81 and size < 126
+            seen.add(json.loads(response.read(size))["type"])
+    # Without a proxy the first message must be the token.
+    with connect() as connection:
+        response = open_updates(connection, origin)
+        connection.sendall(masked_text(token))
+        opcode, size = response.read(2)
+        assert opcode == 0x81 and json.loads(response.read(size))["type"] in {"heartbeat", "inventory"}
+    with connect() as connection:
+        response = open_updates(connection, origin)
+        connection.sendall(masked_text("wrong" * 8))
+        opcode, size = response.read(2)
+        assert opcode == 0x88, opcode
+        assert int.from_bytes(response.read(size)[:2], "big") == 4401
+
+
 def verify_inventory_stream(binary, address, env, workers):
     env = dict(env, PATH=os.environ["PATH"], RWORKER_INVENTORY_HTTP_SOCKET=str(address))
     try:
@@ -160,6 +216,9 @@ def verify(binary, root, web_enabled):
                     assert headers.startswith("HTTP/1.1 200") and "content-security-policy:" in headers
                     assert "/assets/app.js" in body
                     assert request("/assets/app.js")[0].startswith("HTTP/1.1 200")
+                    modules = request("/assets/modules/channel.js")
+                    assert modules[0].startswith("HTTP/1.1 200") and "content-type: text/javascript" in modules[0].lower()
+                    assert request("/assets/modules/missing.js")[0].startswith("HTTP/1.1 404")
                     assert request("/v1/ui/events")[0].startswith("HTTP/1.1 401")
                     assert request("/v1/ui/session", "-H", "Remote-User: visitor")[0].startswith("HTTP/1.1 403")
                     assert request("/v1/ui/session", "-H", "Remote-User: operator")[0].startswith("HTTP/1.1 200")
@@ -168,11 +227,14 @@ def verify(binary, root, web_enabled):
                         {"worker": "example-worker", "job": job, "state": "archived"}
                         for job in ("archive-only", "compile")
                     ]
+                    verify_updates_stream(socket, origin, fixture_token)
                     verify_log_stream(socket, origin, "compile", 0x82, b"fixture log first\nfixture log second\n")
                     verify_log_stream(socket, origin, "archive-only", 0x81, b"fixture cached log")
                     assert json.loads(request("/v1/ui/jobs/example-worker", "-H", "Remote-User: operator")[1])["data"] == jobs
                     auth = ("-H", f"Authorization: Bearer {fixture_token}")
                     assert request("/v1/ui/unknown", *auth)[0].startswith("HTTP/1.1 404")
+                    assert json.loads(request("/v1/ui/creates", *auth)[1]) == {"data": []}
+                    assert request("/v1/ui/creates/none", *auth)[0].startswith("HTTP/1.1 404")
                     action = (*auth, "-H", "Content-Type: application/json", "--data", '{"action":"unknown"}')
                     assert request("/v1/ui/action", *action)[0].startswith("HTTP/1.1 403")
                     assert request("/v1/ui/action", *action, "-H", f"Origin: {origin}")[0].startswith("HTTP/1.1 400")

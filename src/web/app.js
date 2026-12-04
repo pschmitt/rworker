@@ -6,7 +6,7 @@ import { changeLogSearch, chooseLogSuggestion, closeLogStream, closeLogSuggestio
 import { creates, form } from "./modules/forms.js";
 import { applyPrefs, openPalette, openSettings, toggleRail } from "./modules/palette.js";
 import { closeTerminal, terminalLive } from "./modules/term.js";
-import { followInventory, loadBackground, refresh, refreshJobs, request } from "./modules/net.js";
+import { followInventory, loadBackground, refresh, request } from "./modules/net.js";
 
 export function lock() {
   closeLogStream();
@@ -227,15 +227,12 @@ narrow.addEventListener("change", () => { detailPanel(); shared.lastRenderKey = 
 
 window.addEventListener("hashchange", navigate);
 
-// Workers follow the update socket. This timer keeps relative times current
-// and polls only as a fallback while the socket is down.
+// The event channel delivers changes; this timer only keeps relative times
+// ("5m ago", lease countdowns) current. It fetches nothing.
 setInterval(() => {
   if (!state.authenticated || document.hidden) return;
-  if (state.view !== "profiles" && !shared.streamLive) refresh();
-  else render();
+  render();
 }, 5000);
-
-setInterval(() => { if (!document.hidden) refreshJobs(); }, 60000);
 
 setInterval(() => {
   if (!state.authenticated || document.hidden || !state.follow || shared.logSocket) return;

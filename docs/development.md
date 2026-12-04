@@ -17,10 +17,10 @@ build host, not on a laptop.
 ## The web console
 
 `src/web/app.js` is the entry module; the rest of the console is in
-`src/web/modules/` (`state`, `dom`, `format`, `rowcache`, `views`, `detail`,
+`src/web/modules/` (`state`, `dom`, `format`, `channel`, `rowcache`, `views`, `detail`,
 `logs`, `forms`, `palette`, `term`, `net`) and is served as `/assets/modules/`.
 A new module goes into the `MODULES` table in `src/server/web.rs` and the
-service worker's cache list. `format.js` and `rowcache.js` stay free of the
+service worker's cache list. `format.js`, `channel.js` and `rowcache.js` stay free of the
 DOM so `tests/web/` can import them under Node.
 
 ## The command spec
