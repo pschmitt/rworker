@@ -179,6 +179,45 @@ pub(super) fn answers(ip: IpAddr) -> bool {
     TcpStream::connect_timeout(&SocketAddr::new(ip, 22), Duration::from_secs(4)).is_ok()
 }
 
+/// A killed controller leaves its `known_hosts.<id>` files behind. They live
+/// for the length of one SSH call, so anything this old is garbage.
+const KNOWN_HOSTS_MAX_AGE: Duration = Duration::from_secs(3600);
+
+fn sweep_known_hosts(state: &Path) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    if now.saturating_sub(LAST.load(Ordering::Relaxed)) < 600 {
+        return;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    remove_stale_known_hosts(state, KNOWN_HOSTS_MAX_AGE);
+}
+
+fn remove_stale_known_hosts(state: &Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(state) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let stale = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("known_hosts.") && name.len() > 12)
+            && entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age >= max_age);
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn pinned_hosts(settings: &Value, ip: IpAddr, host_key: &str) -> Result<KnownHosts, String> {
     pinned_host(settings, &ip.to_string(), host_key)
 }
@@ -188,6 +227,7 @@ fn pinned_host(settings: &Value, host: &str, host_key: &str) -> Result<KnownHost
         return Err("Invalid worker host key".into());
     }
     let state = Path::new(setting(settings, "stateDir")?);
+    sweep_known_hosts(state);
     let path = state.join(format!(
         "known_hosts.{}",
         token_id().map_err(|err| format!("Generate known-hosts suffix: {err}"))?
@@ -538,6 +578,28 @@ mod web_key_tests {
         assert!(
             restrict_web_key("ssh-ed25519 Zml4dHVyZQ==\nssh-ed25519 Zml4dHVyZQ==", &[]).is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod known_hosts_tests {
+    use super::*;
+
+    #[test]
+    fn only_stale_per_call_known_hosts_files_are_removed() {
+        let dir = std::env::temp_dir().join(format!("rworker-kh-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["known_hosts.abc", "known_hosts", "state.json"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        // Nothing is old enough yet.
+        remove_stale_known_hosts(&dir, Duration::from_secs(3600));
+        assert!(dir.join("known_hosts.abc").exists());
+        // Everything is, but the pool's own files do not match the pattern.
+        remove_stale_known_hosts(&dir, Duration::ZERO);
+        assert!(!dir.join("known_hosts.abc").exists());
+        assert!(dir.join("known_hosts").exists() && dir.join("state.json").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
