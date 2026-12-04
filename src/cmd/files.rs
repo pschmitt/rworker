@@ -507,6 +507,53 @@ mod ssh_wait_tests {
     }
 
     #[test]
+    fn wait_is_found_before_and_after_the_target_and_after_login_options() {
+        let strings = |args: &[&str]| args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // (arguments, remaining arguments, wait)
+        type Case<'a> = (&'a [&'a str], &'a [&'a str], Option<Option<u64>>);
+        let cases: &[Case] = &[
+            (&["worker"], &["worker"], None),
+            (&["--wait", "worker"], &["worker"], Some(None)),
+            (&["--wait", "30", "worker"], &["worker"], Some(Some(30))),
+            // A word that is not a number is not the wait time.
+            (&["--wait", "worker", "ls"], &["worker", "ls"], Some(None)),
+            (&["worker", "--wait"], &["worker"], Some(None)),
+            (&["worker", "--wait", "5"], &["worker"], Some(Some(5))),
+            // The values of -l, -i and --identity are not the target.
+            (
+                &["-l", "user", "--wait", "worker"],
+                &["-l", "user", "worker"],
+                Some(None),
+            ),
+            (
+                &["-i", "key", "--wait", "9", "worker", "ls"],
+                &["-i", "key", "worker", "ls"],
+                Some(Some(9)),
+            ),
+            (
+                &["--identity", "key", "worker", "--wait"],
+                &["--identity", "key", "worker"],
+                Some(None),
+            ),
+            (&["-l", "user", "worker"], &["-l", "user", "worker"], None),
+            // Only a number directly after --wait belongs to it.
+            (
+                &["worker", "--wait", "5", "7"],
+                &["worker", "7"],
+                Some(Some(5)),
+            ),
+            (&[], &[], None),
+        ];
+        for (args, remaining, wait) in cases {
+            assert_eq!(
+                take_wait(&strings(args)),
+                (strings(remaining), *wait),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
     fn sync_refuses_to_mirror_into_the_home_or_root() {
         for dest in ["/", "", ".", "./", "..", "~", "//", "./.."] {
             assert!(!safe_sync_dest(dest), "{dest:?}");
