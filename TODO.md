@@ -86,14 +86,14 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   built-in mTLS nginx limits exposure, but an external-origin proxy setup
   does not. Authenticate it like the log sockets (first-message token),
   send the token in `onopen` (`src/web/app.js:3329`), and add a semaphore.
-- [ ] **Worker creation is a single blocking request of up to 900 s**
+- [x] **Worker creation is a single blocking request of up to 900 s**
   (`app.js:2954`, `web.rs:855`). Proxies cut it off, the UI shows "Could not
   create the worker" with **Try again**, and the retry creates a duplicate.
   The 900 s `timeout --kill-after` can also kill `rworker up` mid-provision.
   Make create asynchronous (202 + follow inventory and events), or at least
   replace the blind retry with "may still be created".
-  Partly done: after a dropped connection or a 502/504 the console no
-  longer offers a retry. Creation is still one long request.
+  Done: the console starts creation in the background and follows it
+  through the inventory, including across a page reload.
 
 ### Client
 
@@ -105,11 +105,11 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   catches it, but `Command::status()` blocks on ssh, which never gets the
   signal (`exec.rs:152`, `:220`; `up.rs:411-418`). Wait with `try_wait` plus
   `signals::pending()`, kill the child, then run `Cleanup`.
-- [ ] **Ctrl-C during `up` leaks the worker or lease.** No signal trap in
+- [x] **Ctrl-C during `up` leaks the worker or lease.** No signal trap in
   `hosted_up` or the OpenStack path (`up.rs:260-414`, `:760-800`). Trap, poll
   `pending()`, and cancel the lease before exiting 130.
-  Partly done: CI leases are cancelled on Ctrl-C/SIGTERM. The OpenStack
-  path still relies on the TTL and the reaper.
+  Done: CI leases are cancelled and OpenStack workers deleted on
+  Ctrl-C/SIGTERM.
 - [x] **`exec` creates `Cleanup` too late.** `need("ip")?` and `ssh_opts` run
   before `signals::trap()` and `Cleanup::new` (`exec.rs:132-153`).
 - [x] **`sync NAME SRC --wait` syncs into `~/--wait`, with `--delete`.**
@@ -339,23 +339,23 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
 
 ### Structure and tests
 
-- [ ] Split `src/web/app.js` (3480 lines) into ES modules: net, logs, views,
+- [x] Split `src/web/app.js` (3480 lines) into ES modules: net, logs, views,
   forms, palette and terminal. Unify the duplicate log viewer code
   (`app.js:1448-1546` vs `:2287-2330`) and the table builders. Add JS tests.
-- [ ] Replace the web console's three timers and two sockets with one
+- [x] Replace the web console's three timers and two sockets with one
   authenticated, typed event channel plus an ETag resync.
-- [ ] Split `src/tui/app.rs` (2241 lines) into keys, messages, mouse and
+- [x] Split `src/tui/app.rs` (2241 lines) into keys, messages, mouse and
   prompt modules, and unit-test the state transitions.
-- [ ] Derive the `up` and `exec` flag lists from `help::flags` instead of
+- [x] Derive the `up` and `exec` flag lists from `help::flags` instead of
   maintaining four copies (`exec.rs:69`, `up.rs` ×2, `spec.txt`).
-- [ ] Use the `base64` crate instead of the two hand-rolled encoders
+- [x] Use the `base64` crate instead of the two hand-rolled encoders
   (`simple.rs:721`, `tui/app.rs:1842`). Deduplicate interval parsing
   (`ls.rs`, `watch.rs`, `tui/mod.rs`).
-- [ ] Parse `cmd_logs` arguments once into a struct (`jobs.rs:292-530`).
-- [ ] Put `Pool` behind a `Compute` trait so the autoscale reconcile loop can
+- [x] Parse `cmd_logs` arguments once into a struct (`jobs.rs:292-530`).
+- [x] Put `Pool` behind a `Compute` trait so the autoscale reconcile loop can
   be tested with a fake. Merge the duplicated boot-timeout and delete logic
   in `reap_command` and `autoscale`.
-- [ ] Missing tests:
+- [x] Missing tests:
   - `provision::create` cleanup;
   - `github_leases::claim`, `agent_update` and `reconcile`;
   - `builder_gateway::session`;
@@ -364,7 +364,7 @@ security hole; **P2** is a visible bug or rough edge; **P3** is cleanup.
   - `nix_cache::push`;
   - TUI key handling;
   - `jobs.sh` follow, ps and wait. Run these via `bash -s` as in production.
-- [ ] Consider a `server` cargo feature so the client binary drops the
+- [x] Consider a `server` cargo feature so the client binary drops the
   controller code (axum, ring, autoscaler).
 
 ### Minor
