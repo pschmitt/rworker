@@ -19,3 +19,10 @@ class RworkerEntity(CoordinatorEntity):
             manufacturer="rworker",
             model="Controller",
         )
+
+    async def async_update(self):
+        """Nothing to poll: the controller pushes every snapshot.
+
+        Without this, homeassistant.update_entity asks a coordinator that
+        has no update method to refresh and raises NotImplementedError.
+        """
