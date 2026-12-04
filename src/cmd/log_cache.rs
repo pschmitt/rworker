@@ -548,7 +548,8 @@ impl Redactor {
         });
         static VALUES: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-                r#"(?i)((?:\b[\w.-]*(?:password|passwd|api[_-]?key|token|client[_-]?secret|secret[_-]?key|access[_-]?key[_-]?id)["']?\s*[:=]\s*)"#,
+                r#"(?i)((?:\b(?:[\w.-]*(?:password|passwd|api[_-]?key|token|client[_-]?secret|secret[_-]?key|secret[_-]?access[_-]?key|private[_-]?key|access[_-]?key[_-]?id)"#,
+                r#"|(?:[\w.-]*[_.-])?(?:pass|secret|credentials?))["']?\s*[:=]\s*)"#,
                 r#"|(?:\bauthorization["']?\s*:\s*["']?(?:basic|bearer)\s+))"#,
                 r#"(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'<>]+)"#,
             )).unwrap()
@@ -949,6 +950,28 @@ mod tests {
             b"ok\nPASSWORD=[REDACTED]\nAuthorization: Bearer [REDACTED]\nhttps://user:[REDACTED]@host.invalid/path\n[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED]"
         );
         Ok(())
+    }
+
+    #[test]
+    fn redacts_secret_style_variable_names() {
+        for line in [
+            "AWS_SECRET_ACCESS_KEY=abc123",
+            "SECRET=abc123",
+            "secret: abc123",
+            "private_key = abc123",
+            "PASS=abc123",
+            "DB_PASS=abc123",
+            "credentials: abc123",
+            "AWS_CREDENTIALS=abc123",
+        ] {
+            let shown = redact_text(line);
+            assert!(!shown.contains("abc123"), "{line} leaked: {shown}");
+            assert!(shown.contains("[REDACTED]"), "{line}: {shown}");
+        }
+        // Names that merely contain these letters stay readable.
+        for line in ["bypass=1", "compass: north", "secretary=yes", "passed=3"] {
+            assert_eq!(redact_text(line), line);
+        }
     }
 
     #[test]
