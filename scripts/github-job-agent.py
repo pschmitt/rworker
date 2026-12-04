@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -868,6 +869,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as error:
-        detail = f": {error}" if type(error) is RuntimeError else ""
+        # The traceback names the failing step; it holds code, not values.
+        traceback.print_exc()
+        detail = f": {error}" if type(error) in (RuntimeError, ValueError) else ""
         print(f"rworker agent failed ({type(error).__name__}){detail}", file=sys.stderr)
         sys.exit(1)
