@@ -97,7 +97,7 @@ pub fn cmd_wait(ctx: &Ctx, args: &[String]) -> R {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-t" | "--timeout" => {
-                let Some(seconds) = args.next().and_then(|v| crate::server::duration_seconds(v))
+                let Some(seconds) = args.next().and_then(|v| crate::time::duration_seconds(v))
                 else {
                     ctx.err("Timeout must be seconds or a duration like 90m or 1h30m");
                     return Err(Fail(2));

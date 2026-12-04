@@ -642,7 +642,7 @@ fn up_attempt(
                     ctx.err("--extra-ssh-key needs a public key");
                     return Err(Fail(2));
                 };
-                if !crate::server::worker_ssh::valid_extra_public_key(key.trim()) {
+                if !crate::ssh_key::valid_extra_public_key(key.trim()) {
                     ctx.err("Invalid SSH public key (expected Ed25519 or RSA)");
                     return Err(Fail(2));
                 }

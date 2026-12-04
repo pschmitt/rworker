@@ -39,6 +39,8 @@ use serde_json::{Value, json};
 
 use crate::ctx::{Fail, R};
 
+pub(crate) use crate::time::duration_seconds;
+
 pub fn run(ctx: &crate::ctx::Ctx, args: &[String]) -> R {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         crate::ctx::out(&crate::help::action_help(ctx, "server"));
@@ -377,29 +379,6 @@ fn validate_args(action: &str, args: &[String]) -> Result<(), String> {
         return Err("the following arguments are required: --ttl".into());
     }
     Ok(())
-}
-
-pub(crate) fn duration_seconds(value: &str) -> Option<u64> {
-    fn digits(value: &str) -> Option<u64> {
-        if value.bytes().all(|byte| byte.is_ascii_digit()) {
-            value.parse().ok()
-        } else {
-            None
-        }
-    }
-
-    if let Some(seconds) = digits(value) {
-        return Some(seconds);
-    }
-    if let Some((hours, rest)) = value.split_once('h') {
-        let hours = digits(hours)?.checked_mul(3600)?;
-        return if rest.is_empty() {
-            Some(hours)
-        } else {
-            hours.checked_add(digits(rest.strip_suffix('m')?)?.checked_mul(60)?)
-        };
-    }
-    digits(value.strip_suffix('m')?)?.checked_mul(60)
 }
 
 fn required<'a>(settings: &'a Value, key: &str) -> io::Result<&'a Value> {

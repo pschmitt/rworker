@@ -16,6 +16,7 @@ mod pool_icon;
 mod proc;
 mod server;
 mod signals;
+mod ssh_key;
 mod state;
 mod table;
 mod time;

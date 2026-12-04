@@ -364,7 +364,7 @@ impl CreateWorker {
     pub(super) fn submission(&self) -> Result<(Vec<String>, After), String> {
         for (index, key) in self.ssh_keys.iter().enumerate() {
             let key = key.text.trim();
-            if !key.is_empty() && !crate::server::worker_ssh::valid_extra_public_key(key) {
+            if !key.is_empty() && !crate::ssh_key::valid_extra_public_key(key) {
                 return Err(format!(
                     "SSH key {} is invalid (expected Ed25519 or RSA).",
                     index + 1

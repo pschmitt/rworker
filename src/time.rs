@@ -75,6 +75,30 @@ pub fn created_epoch(created_at: &str) -> Option<i64> {
         .map(|z| z.timestamp().as_second())
 }
 
+/// A duration as `SECONDS`, `Nm`, `Nh` or `NhNm`.
+pub(crate) fn duration_seconds(value: &str) -> Option<u64> {
+    fn digits(value: &str) -> Option<u64> {
+        if value.bytes().all(|byte| byte.is_ascii_digit()) {
+            value.parse().ok()
+        } else {
+            None
+        }
+    }
+
+    if let Some(seconds) = digits(value) {
+        return Some(seconds);
+    }
+    if let Some((hours, rest)) = value.split_once('h') {
+        let hours = digits(hours)?.checked_mul(3600)?;
+        return if rest.is_empty() {
+            Some(hours)
+        } else {
+            hours.checked_add(digits(rest.strip_suffix('m')?)?.checked_mul(60)?)
+        };
+    }
+    digits(value.strip_suffix('m')?)?.checked_mul(60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
