@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,6 +18,9 @@ from .services import async_register_actions
 DOMAIN = "rworker"
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 LOGGER = logging.getLogger(__name__)
+# A connection that lasted this long counts as healthy: only then does the
+# reconnect delay start over.
+STABLE_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +56,10 @@ class Runtime:
     async def listen(self):
         """Reconnect with backoff and use the next snapshot as a new baseline."""
         delay = 1
+        warned = False
         while True:
             previous = None
+            established = None
             try:
                 async with self.client.snapshots_context() as snapshots:
                     async for workers in snapshots:
@@ -86,10 +92,20 @@ class Runtime:
                             Inventory(workers, dt_util.utcnow(), tuple(events))
                         )
                         self.connected.async_set_updated_data(True)
-                        delay = 1
+                        if established is None:
+                            established = time.monotonic()
+                        warned = False
             except (ClientError, OSError, TimeoutError, ValueError) as err:
-                # Name the cause once per outage, not on every retry.
-                log = LOGGER.warning if self.connected.data else LOGGER.debug
+                # A flapping server must not be retried every second: the
+                # delay only starts over after a connection that held.
+                if established is not None and (
+                    time.monotonic() - established >= STABLE_SECONDS
+                ):
+                    delay = 1
+                # Name the cause once per outage, not on every retry, and
+                # also when the very first connect fails.
+                log = LOGGER.debug if warned else LOGGER.warning
+                warned = True
                 log("rworker inventory stream failed: %s", err or type(err).__name__)
                 self.connected.async_set_updated_data(False)
                 self.coordinator.async_set_update_error(
