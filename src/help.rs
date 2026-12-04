@@ -21,6 +21,11 @@ pub fn flags(action: &str) -> impl Iterator<Item = (&str, bool)> {
     })
 }
 
+/// Whether ACTION has the flag NAME, and if so whether it takes a value.
+pub fn flag(action: &str, name: &str) -> Option<bool> {
+    flags(action).find_map(|(flag, takes_value)| (flag == name).then_some(takes_value))
+}
+
 const USAGE: &str = include_str!("text/usage.txt");
 
 pub const HELP: &[(&str, &str)] = &[

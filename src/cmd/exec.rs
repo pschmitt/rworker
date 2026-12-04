@@ -68,21 +68,10 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
     let mut i = 0;
     while i < args.len() && !args[i].is_empty() {
         let a = args[i].as_str();
+        // The flags `exec` shares with `up` go on to it; the spec says which
+        // of them take a value.
+        let shared = crate::help::flag("exec", a).filter(|_| crate::help::flag("up", a).is_some());
         match a {
-            "--ttl" | "--flavor" | "--disk" | "--profile" | "--arch" | "--queue-timeout"
-            | "--extra-ssh-key" | "--netbird-group" | "--tailscale-tag" => {
-                let v = args.get(i + 1).cloned().unwrap_or_default();
-                if v.is_empty() {
-                    ctx.err(&format!("{a} needs a value"));
-                    return Err(Fail(2));
-                }
-                up_args.extend([a.to_string(), v]);
-                i += 1;
-            }
-            "--scratch" | "--nix-cache" | "--no-nix-cache" | "--nix-auth" | "--no-nix-auth"
-            | "--no-niks3-token" | "--no-credentials" => {
-                up_args.push(a.to_string());
-            }
             "--topic" | "--agent-id" => {
                 // `shift` past the end stopped the bash client (set -e).
                 let Some(v) = args.get(i + 1) else {
@@ -95,6 +84,16 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
                 up_args.extend([a.to_string(), v.clone()]);
                 i += 1;
             }
+            _ if shared == Some(true) => {
+                let v = args.get(i + 1).cloned().unwrap_or_default();
+                if v.is_empty() {
+                    ctx.err(&format!("{a} needs a value"));
+                    return Err(Fail(2));
+                }
+                up_args.extend([a.to_string(), v]);
+                i += 1;
+            }
+            _ if shared == Some(false) => up_args.push(a.to_string()),
             "--sync" | "--fetch" => {
                 let v = args.get(i + 1).cloned().unwrap_or_default();
                 if v.is_empty() {
@@ -349,6 +348,34 @@ fn restore_stdout(saved: i32) {
         unsafe {
             libc::dup2(saved, 1);
             libc::close(saved);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::help;
+
+    /// `exec` hands every flag but its own to `up`: they must exist there
+    /// and agree on whether a value follows.
+    #[test]
+    fn exec_flags_other_than_its_own_are_up_flags() {
+        let own = ["--sync", "--fetch", "--keep", "--keep-on-failure"];
+        let mut shared = 0;
+        for (name, takes_value) in help::flags("exec") {
+            if own.contains(&name) {
+                continue;
+            }
+            assert_eq!(
+                help::flag("up", name),
+                Some(takes_value),
+                "{name} of exec differs from up"
+            );
+            shared += 1;
+        }
+        assert!(shared >= 15, "only {shared} shared flags");
+        for name in own {
+            assert_eq!(help::flag("up", name), None, "{name} is not an up flag");
         }
     }
 }

@@ -502,20 +502,7 @@ fn up_inner(
                 return Err(Fail(2));
             }
             pool = Some(value.to_owned());
-        } else if matches!(
-            arg.as_str(),
-            "--profile"
-                | "--ttl"
-                | "--flavor"
-                | "--disk"
-                | "--queue-timeout"
-                | "--topic"
-                | "--agent-id"
-                | "--extra-ssh-key"
-                | "--netbird-group"
-                | "--tailscale-tag"
-                | "-l"
-        ) {
+        } else if crate::help::flag("up", arg).unwrap_or(false) {
             explicit_profile |= arg == "--profile";
             rest.push(arg.clone());
             if let Some(value) = args.next() {
