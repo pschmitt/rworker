@@ -156,9 +156,9 @@ function connection(label, kind = "") {
 async function request(path, data) {
   const access = state.token;
   // A hung controller must not leave `loading` set forever. Mutations run
-  // real commands (up to 15 min on the controller) and get longer.
+  // real commands (up to 45 s on the controller) and get longer.
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), data ? 960000 : 45000);
+  const timer = setTimeout(() => abort.abort(), data ? 90000 : 45000);
   const cached = path === "workers" && workersCache?.access === access ? workersCache : null;
   let response;
   try {
@@ -223,6 +223,9 @@ function lock() {
   state.detailJobs = null;
   state.logsJobs = null;
   eventCursor = null;
+  clearTimeout(createPoll);
+  for (const tracked of creates.values()) tracked.toast?.close();
+  creates.clear();
   lastRenderKey = "";
   detailRequest++;
   stream?.close();
@@ -1658,6 +1661,7 @@ async function refresh(manual = false) {
 
 async function loadBackground() {
   pollEvents();
+  followCreates(true);
   try { state.rows.profiles = await request("profiles"); } catch { /* Shown when the view is opened. */ }
   try { state.rows.jobs = await request("jobs"); } catch { /* Shown when the view is opened. */ }
   lastRenderKey = "";
@@ -2988,46 +2992,115 @@ async function runAction(action, message) {
   }
 }
 
+// Creating a worker takes minutes, so the controller runs it in the
+// background: the create request returns an id at once and the console
+// follows /v1/ui/creates. Creates still running after a reload are listed
+// there and followed again.
+const creates = new Map();
+let createPoll;
+const createsSeenKey = "rworker.creates.seen";
+
+function seenCreates() {
+  try { return new Set(JSON.parse(localStorage.getItem(createsSeenKey) || "[]")); } catch { return new Set(); }
+}
+
+function markCreateSeen(id) {
+  const seen = seenCreates();
+  seen.add(id);
+  try { localStorage.setItem(createsSeenKey, JSON.stringify([...seen].slice(-64))); } catch { /* Storage disabled. */ }
+}
+
+function createLabel(record) {
+  return `${record.profile} \u00b7 ${record.ttl}${record.topic ? " \u00b7 " + record.topic : ""}`;
+}
+
+function showCreate(record, openSsh = false) {
+  let tracked = creates.get(record.id);
+  if (!tracked) {
+    tracked = { record, toast: null, ssh: openSsh };
+    creates.set(record.id, tracked);
+  }
+  tracked.record = record;
+  if (record.state === "running") {
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000 - record.started_at));
+    const text = "Creating a worker\u2026";
+    const opts = { tone: "busy", detail: `${createLabel(record)} \u00b7 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` };
+    if (tracked.toast) tracked.toast.update(text, opts);
+    else tracked.toast = toast(text, opts);
+    return;
+  }
+  tracked.toast?.close();
+  creates.delete(record.id);
+  markCreateSeen(record.id);
+  if (record.state === "done") {
+    const name = record.worker;
+    toast(name ? `${name} is ready.` : "Worker is ready.", {
+      timeout: 12000,
+      actions: name ? [{ label: "Open", run: () => select({ name }) }, { label: "SSH", run: () => openTerminal({ name }) }] : [],
+    });
+    if (tracked.ssh && name) openTerminal({ name });
+  } else {
+    toast("Could not create the worker.", {
+      tone: "error",
+      detail: record.error || createLabel(record),
+      actions: [{ label: "Try again", run: () => form("create", null, { profile: record.profile, ttl: record.ttl, topic: record.topic }) }],
+    });
+  }
+  refresh(true);
+}
+
+// Polls while a create runs; the first call after sign-in also picks up
+// creates that finished while the console was closed.
+function followCreates(first = false) {
+  clearTimeout(createPoll);
+  createPoll = setTimeout(async () => {
+    if (!state.authenticated) return;
+    let rows;
+    try { rows = await request("creates"); } catch { rows = null; }
+    if (!state.authenticated) return;
+    if (Array.isArray(rows)) {
+      const seen = seenCreates();
+      const now = Date.now() / 1000;
+      for (const record of rows) {
+        if (record.state === "running" || creates.has(record.id)) showCreate(record);
+        else if (first && !seen.has(record.id) && now - (record.finished_at || 0) < 900) showCreate(record);
+      }
+      // Only the console that submitted a create sees it vanish from the list
+      // when the controller restarts; report it instead of waiting forever.
+      for (const [id, tracked] of creates) {
+        if (!rows.some((record) => record.id === id)) {
+          tracked.toast?.close();
+          creates.delete(id);
+          toast("Lost track of a worker being created.", { tone: "error", detail: createLabel(tracked.record) + ". Check the workers list.", actions: [{ label: "Workers", run: () => { location.hash = "workers"; refresh(true); } }] });
+        }
+      }
+    }
+    if (creates.size) followCreates();
+  }, first ? 0 : 2000);
+}
+
 async function createWorker(action) {
   const openSsh = action.open_ssh === "on";
   delete action.open_ssh;
   for (const key of ["flavor", "disk", "agent_id", "ssh_key"]) if (!action[key]) delete action[key];
   if (action.disk) action.disk = Number(action.disk);
   for (const key of ["scratch", "no_niks3_token"]) action[key] = action[key] === "on";
-  const started = Date.now();
-  const label = `${action.profile} · ${action.ttl}${action.topic ? " · " + action.topic : ""}`;
-  const progress = toast("Creating a worker…", { tone: "busy", detail: label });
-  const timer = setInterval(() => {
-    const seconds = Math.floor((Date.now() - started) / 1000);
-    progress.update("Creating a worker…", { tone: "busy", detail: `${label} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` });
-  }, 1000);
   try {
     const result = await request("action", action);
-    clearInterval(timer);
-    progress.close();
-    const name = result?.worker;
-    toast(name ? `${name} is ready.` : "Worker is ready.", {
-      timeout: 12000,
-      actions: name ? [{ label: "Open", run: () => select({ name }) }, { label: "SSH", run: () => openTerminal({ name }) }] : [],
-    });
-    if (openSsh && name) openTerminal({ name });
-    await refresh(true);
-  } catch (error) {
-    clearInterval(timer);
-    progress.close();
-    // A proxy timeout or a dropped connection says nothing about the
-    // controller, which keeps creating the worker: retrying would make a
-    // second one.
-    if (error.status === undefined || error.status === 502 || error.status === 504) {
-      toast("Lost contact while creating the worker.", {
-        tone: "error",
-        detail: "It may still be created. Check the workers before trying again.",
-        actions: [{ label: "Workers", run: () => { location.hash = "workers"; refresh(true); } }],
-      });
-      refresh(true);
-      return;
+    if (result?.create) {
+      showCreate(result.create, openSsh);
+      followCreates();
     }
-    toast("Could not create the worker.", { tone: "error", detail: error.message, actions: [{ label: "Try again", run: () => form("create", null, action) }] });
+  } catch (error) {
+    toast("Could not create the worker.", {
+      tone: "error",
+      detail: error.message,
+      // A refused or invalid request created nothing, so retrying is safe.
+      // Anything else (a dropped connection, a gateway error) may have
+      // started one: the list of creates settles that.
+      actions: error.status >= 400 && error.status < 500 ? [{ label: "Try again", run: () => form("create", null, action) }] : [{ label: "Workers", run: () => { location.hash = "workers"; refresh(true); } }],
+    });
+    followCreates(true);
   }
 }
 

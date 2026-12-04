@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use tokio::sync::Semaphore;
 use tower_http::compression::CompressionLayer;
 
+mod creates;
 mod log_stream;
 mod terminal;
 
@@ -551,6 +552,11 @@ fn command_detail(stderr: &[u8]) -> String {
     detail
 }
 
+const COMMAND_ERROR: Failure = (
+    StatusCode::BAD_GATEWAY,
+    "The controller did not complete the request.",
+);
+
 async fn run(args: Vec<String>, seconds: u16) -> Result<String, RunFailure> {
     // Queue briefly: a create in flight must not turn a second tab's reads
     // into "busy" at once.
@@ -562,69 +568,75 @@ async fn run(args: Vec<String>, seconds: u16) -> Result<String, RunFailure> {
         .await
         .map_err(|_| busy)?
         .map_err(|_| busy)?;
-    let command_error = (
-        StatusCode::BAD_GATEWAY,
-        "The controller did not complete the request.",
-    );
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let exe = std::env::current_exe().map_err(|_| command_error)?;
-        let mut command = Command::new("timeout");
-        // Logs keep the colors already in them (job prefixes, compiler
-        // output) for the console's viewer; everything else is plain text.
-        if args.first().map(String::as_str) != Some("logs") {
-            command.env("NO_COLOR", "1");
-        }
-        let mut child = command
-            .args(["--kill-after=5s", &format!("{seconds}s")])
-            .arg(exe)
-            .args(args)
-            .env("RWORKER_LOCAL_RELAY", "1")
-            .env_remove("SSH_CONNECTION")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| command_error)?;
-        let stderr = child.stderr.take().ok_or(command_error)?;
-        let errors = std::thread::spawn(move || {
-            let mut collected = Vec::new();
-            let mut limited = stderr.take(64 * 1024);
-            let _ = limited.read_to_end(&mut collected);
-            // Keep draining so a chatty command never blocks on a full pipe.
-            let _ = std::io::copy(&mut limited.into_inner(), &mut std::io::sink());
-            collected
-        });
-        let mut output = Vec::new();
-        let result = child
-            .stdout
-            .take()
-            .ok_or(command_error)?
-            .take(MAX_OUTPUT + 1)
-            .read_to_end(&mut output);
-        let status = child.wait().map_err(|_| command_error)?;
-        let stderr = errors.join().unwrap_or_default();
-        if output.len() as u64 > MAX_OUTPUT {
-            return Err(RunFailure::from((
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "Output exceeds the console limit.",
-            )));
-        }
-        if result.is_err() || !status.success() {
-            let detail = command_detail(&stderr);
-            let message = match status.code() {
-                Some(124 | 137) => format!("The controller did not answer within {seconds} s."),
-                _ if !detail.is_empty() => detail,
-                Some(255) => "Could not reach the worker over SSH.".to_owned(),
-                Some(code) => format!("The controller did not complete the request (exit {code})."),
-                None => command_error.1.to_owned(),
-            };
-            return Err(RunFailure(StatusCode::BAD_GATEWAY, message));
-        }
-        Ok(String::from_utf8_lossy(&output).into_owned())
+        exec(args, seconds, 5)
     })
     .await
-    .map_err(|_| RunFailure::from(command_error))?
+    .map_err(|_| RunFailure::from(COMMAND_ERROR))?
+}
+
+/// Runs `rworker ARGS` under `timeout`: SIGTERM after SECONDS, SIGKILL
+/// KILL_AFTER seconds later. Blocks, so call it from `spawn_blocking`.
+fn exec(args: Vec<String>, seconds: u16, kill_after: u16) -> Result<String, RunFailure> {
+    let command_error = COMMAND_ERROR;
+    let exe = std::env::current_exe().map_err(|_| command_error)?;
+    let mut command = Command::new("timeout");
+    // Logs keep the colors already in them (job prefixes, compiler
+    // output) for the console's viewer; everything else is plain text.
+    if args.first().map(String::as_str) != Some("logs") {
+        command.env("NO_COLOR", "1");
+    }
+    let mut child = command
+        .args([
+            &format!("--kill-after={kill_after}s"),
+            &format!("{seconds}s"),
+        ])
+        .arg(exe)
+        .args(args)
+        .env("RWORKER_LOCAL_RELAY", "1")
+        .env_remove("SSH_CONNECTION")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| command_error)?;
+    let stderr = child.stderr.take().ok_or(command_error)?;
+    let errors = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        let mut limited = stderr.take(64 * 1024);
+        let _ = limited.read_to_end(&mut collected);
+        // Keep draining so a chatty command never blocks on a full pipe.
+        let _ = std::io::copy(&mut limited.into_inner(), &mut std::io::sink());
+        collected
+    });
+    let mut output = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .ok_or(command_error)?
+        .take(MAX_OUTPUT + 1)
+        .read_to_end(&mut output);
+    let status = child.wait().map_err(|_| command_error)?;
+    let stderr = errors.join().unwrap_or_default();
+    if output.len() as u64 > MAX_OUTPUT {
+        return Err(RunFailure::from((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Output exceeds the console limit.",
+        )));
+    }
+    if result.is_err() || !status.success() {
+        let detail = command_detail(&stderr);
+        let message = match status.code() {
+            Some(124 | 137) => format!("The controller did not answer within {seconds} s."),
+            _ if !detail.is_empty() => detail,
+            Some(255) => "Could not reach the worker over SSH.".to_owned(),
+            Some(code) => format!("The controller did not complete the request (exit {code})."),
+            None => command_error.1.to_owned(),
+        };
+        return Err(RunFailure(StatusCode::BAD_GATEWAY, message));
+    }
+    Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
 async fn read(headers: HeaderMap, command: Result<(Vec<String>, bool), Failure>) -> Response {
@@ -668,6 +680,12 @@ async fn list(
     match view.as_str() {
         "workers" => return cached_workers(&headers, dir).await,
         "jobs" => return cached_jobs(&headers, None).await,
+        "creates" => {
+            return match authorized(&headers) {
+                Ok(()) => reply(StatusCode::OK, json!({"data": creates::list()})),
+                Err(error) => failure(error),
+            };
+        }
         _ => {}
     }
     let query = match view.as_str() {
@@ -829,6 +847,15 @@ fn worker_command(
 }
 
 async fn worker_view(Path((view, worker)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    if view == "creates" {
+        return match authorized(&headers) {
+            Ok(()) => match creates::get(&worker) {
+                Some(create) => reply(StatusCode::OK, json!({"data": create})),
+                None => failure((StatusCode::NOT_FOUND, "Unknown create request.")),
+            },
+            Err(error) => failure(error),
+        };
+    }
     if view == "profiles" {
         return read(
             headers,
@@ -1129,7 +1156,7 @@ impl Action {
 }
 
 async fn action(headers: HeaderMap, body: Bytes) -> Response {
-    let result: Result<Value, RunFailure> = async {
+    let result: Result<(StatusCode, Value), RunFailure> = async {
         authorized(&headers)?;
         if !same_origin(&headers) {
             return Err(RunFailure::from((
@@ -1151,22 +1178,24 @@ async fn action(headers: HeaderMap, body: Bytes) -> Response {
             return Err(BAD_REQUEST.into());
         }
         let (args, seconds) = requested.command()?;
-        let output = run(args, seconds).await?;
-        let data = if matches!(requested, Action::Create { .. }) {
-            let created: Value = serde_json::from_str(&output)
-                .map_err(|_| (StatusCode::BAD_GATEWAY, "Invalid controller response."))?;
-            let worker = created["name"]
-                .as_str()
-                .ok_or((StatusCode::BAD_GATEWAY, "Missing worker name."))?;
-            json!({"worker": name(worker)?})
-        } else {
-            Value::Null
-        };
-        Ok(data)
+        // Creating takes minutes: answer 202 and let the console follow the
+        // request under /v1/ui/creates.
+        if let Action::Create {
+            profile,
+            ttl: duration,
+            topic: title,
+            ..
+        } = &requested
+        {
+            let create = creates::submit(args, profile, duration, title)?;
+            return Ok((StatusCode::ACCEPTED, json!({"create": create})));
+        }
+        run(args, seconds).await?;
+        Ok((StatusCode::OK, Value::Null))
     }
     .await;
     match result {
-        Ok(data) => reply(StatusCode::OK, json!({"ok": true, "data": data})),
+        Ok((status, data)) => reply(status, json!({"ok": true, "data": data})),
         Err(error) => run_failure(error),
     }
 }

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Creating a worker in the web console no longer holds one request open for up to 15 minutes: the console gets an answer at once and follows the creation, which keeps running on the controller if the page is reloaded or a proxy drops the connection, and shows the error if it fails. At most four workers are created at once. A creation that overruns 15 minutes is asked to stop with SIGTERM and killed only a minute later.
+
 - The web console reconnects its update and log streams when nothing has arrived for 60 seconds, so a half-open connection no longer leaves it silently stale; the servers send a heartbeat at least every 20 seconds (log streams) or 5 seconds (updates).
 
 - The web console's SSH terminal has a Reconnect button after a session ends or drops, and says why a session was refused (not signed in, not allowed, or too many sessions) instead of a generic connection error.
