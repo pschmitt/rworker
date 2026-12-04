@@ -33,6 +33,8 @@
           packages = {
             default = rworker;
             inherit rworker server-module;
+            # The client alone, without the controller code.
+            client = rworker.override { server = false; };
             rworker-mcp = rworker.mcp;
             lease-image = pkgs.callPackage ./nix/lease-image.nix { inherit rworker; };
             client-image = pkgs.callPackage ./nix/client-image.nix { inherit rworker; };

@@ -16,10 +16,20 @@
   # OpenSSH connection sharing needs a Unix socket; Android's translated
   # app-private paths are too long for one, so TermuxPP turns it off.
   sshControlMaster ? true,
+  # The console of the controller; it needs the server.
   web ? true,
+  # The controller (`rworker server`, the autoscaler, ...). Without it the
+  # binary is the client only, and also has no console.
+  server ? true,
 }:
 let
   cargoToml = lib.importTOML ../Cargo.toml;
+  # The Cargo features that are on by default are `server` and `web`.
+  featureArgs =
+    if !server then
+      " --no-default-features"
+    else
+      lib.optionalString (!web) " --no-default-features --features server";
   inherit (cargoToml.package) version;
   # The package's own version, normalized out of everything the dependency
   # build sees, so a version bump keeps that derivation (and its caches).
@@ -90,7 +100,7 @@ let
     common
     // {
       pname = "rworker-unwrapped";
-      cargoExtraArgs = common.cargoExtraArgs + lib.optionalString (!web) " --no-default-features";
+      cargoExtraArgs = common.cargoExtraArgs + featureArgs;
       cargoArtifacts = deps;
       nativeBuildInputs = [ installShellFiles ];
       # The unit tests run here, reusing the built dependencies.

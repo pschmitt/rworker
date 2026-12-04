@@ -5,6 +5,7 @@
 - The web console follows the controller over one WebSocket of typed messages (inventory, jobs, events, worker creations, heartbeat) instead of several timers and a polling fallback. When the connection drops or comes back it shows "Reconnecting…" and catches up with the ETagged endpoints; an idle console makes no requests. Its sign-in, 60-second watchdog and reconnect backoff are unchanged.
 
 - Creating a worker in the web console no longer holds one request open for up to 15 minutes: the console gets an answer at once and follows the creation, which keeps running on the controller if the page is reloaded or a proxy drops the connection, and shows the error if it fails. At most four workers are created at once. A creation that overruns 15 minutes is asked to stop with SIGTERM and killed only a minute later.
+- The controller is now the Cargo feature `server` (on by default, like `web`, which needs it): building with `--no-default-features` gives a client-only `rworker` without the controller code, and `rworker server` then says the build has no server. The flake has a `client` package built that way.
 
 - The web console reconnects its update and log streams when nothing has arrived for 60 seconds, so a half-open connection no longer leaves it silently stale; the servers send a heartbeat at least every 20 seconds (log streams) or 5 seconds (updates).
 

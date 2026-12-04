@@ -2,6 +2,12 @@
 //! OpenStack VMs that the control host creates on request (`rworker`
 //! there). Runs it over SSH, pins each worker's SSH host key locally and
 //! wraps ssh, rsync and Nix builder use.
+//!
+//! The Cargo features `server` (the controller) and `web` (its console, which
+//! needs the server) are on by default. A smaller build leaves some client
+//! code to the server and the console unused; the default build still reports
+//! what is unused everywhere.
+#![cfg_attr(not(feature = "web"), allow(dead_code))]
 
 mod cmd;
 mod creator;
@@ -14,6 +20,11 @@ mod jq;
 mod paint;
 mod pool_icon;
 mod proc;
+#[cfg(feature = "server")]
+mod server;
+/// What the server's entry points do in a build without the server feature.
+#[cfg(not(feature = "server"))]
+#[path = "no_server.rs"]
 mod server;
 mod signals;
 mod ssh_key;

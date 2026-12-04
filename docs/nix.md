@@ -160,9 +160,15 @@ New OpenStack, GitHub Actions, and GitLab CI workers owned by the configured
 the console public key alongside the caller’s key, including when created from
 the CLI. The console key added this way disables SSH forwarding and user RC files.
 
-Standard builds include the console through the default Cargo feature `web`.
-To omit it, build with `cargo build --no-default-features` or use the Nix package
-override `pkgs.rworker.override { web = false; }`.
+Standard builds include the console through the default Cargo feature `web`,
+which is part of the default feature `server` (the controller itself).
+To omit the console, build with
+`cargo build --no-default-features --features server` or use the Nix package
+override `pkgs.rworker.override { web = false; }`. To build the client alone,
+without any controller code, build with `cargo build --no-default-features` or
+use `pkgs.rworker.override { server = false; }`; the flake offers it as
+`packages.<system>.client`. `rworker server ...` then reports that the build
+has no server.
 
 Enable the console on a controller that already has `services.rworker.api.https`
 configured. The browser uses the same HTTPS listener and client certificate as
