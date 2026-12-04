@@ -187,7 +187,8 @@ pub(super) fn wait_refresh(secs: f64) -> Option<bool> {
         .then_some(key.is_some())
 }
 
-pub(super) fn interval(value: &str) -> Option<u64> {
+/// A refresh interval in whole seconds (at least 1), as `-n` takes it.
+pub(crate) fn interval(value: &str) -> Option<u64> {
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -197,6 +198,15 @@ pub(super) fn interval(value: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intervals_are_whole_positive_seconds() {
+        assert_eq!(interval("5"), Some(5));
+        assert_eq!(interval("90"), Some(90));
+        for bad in ["", "0", "+5", "-5", "1.5", "5s", "99999999999999999999"] {
+            assert_eq!(interval(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn clips_ansi_rows_at_terminal_cell_width() {

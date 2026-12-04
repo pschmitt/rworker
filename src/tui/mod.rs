@@ -57,9 +57,9 @@ pub fn cmd_tui(ctx: &Ctx, args: &[String]) -> R {
         match args[i].as_str() {
             "-n" | "--interval" => {
                 i += 1;
-                match args.get(i).and_then(|v| v.parse::<u64>().ok()) {
-                    Some(n) if n >= 1 => interval = n,
-                    _ => {
+                match args.get(i).and_then(|v| crate::cmd::watch::interval(v)) {
+                    Some(n) => interval = n,
+                    None => {
                         ctx.err("Interval must be a whole number of seconds");
                         crate::help::show(ctx, "tui");
                         return Err(Fail(2));

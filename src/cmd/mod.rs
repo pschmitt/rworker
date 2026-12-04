@@ -13,4 +13,4 @@ pub mod simple;
 pub mod up;
 pub mod workers;
 
-mod watch;
+pub(crate) mod watch;

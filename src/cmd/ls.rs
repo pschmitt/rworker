@@ -100,10 +100,7 @@ pub fn cmd_ls(ctx: &Ctx, args: &[String]) -> R {
             "-n" | "--interval" => {
                 i += 1;
                 let v = args.get(i).cloned().unwrap_or_default();
-                let ok = !v.is_empty()
-                    && v.bytes().all(|b| b.is_ascii_digit())
-                    && v.parse::<u64>().map(|n| n >= 1).unwrap_or(true);
-                if !ok {
+                if watch::interval(&v).is_none() {
                     ctx.err("Interval must be a whole number of seconds");
                     crate::help::show(ctx, "ls");
                     return Err(Fail(2));
