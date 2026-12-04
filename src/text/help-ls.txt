@@ -1,5 +1,5 @@
 Usage: __ME__ machines [-o json|wide | --wide] [--fresh | -w|--watch [-n SECONDS]]
-          [-A|--all|--history] [--topic REGEX] [--agent REGEX] [--agent-id REGEX]
+          [--no-icons] [-A|--all|--history] [--topic REGEX] [--agent REGEX] [--agent-id REGEX]
 
 Aliases: ls, nodes, instances.
 
@@ -22,6 +22,8 @@ busy, idle 12m (drained after 20m idle with nothing pending) or draining.
   -A, --all, --history
                  also include retired workers from history
   --fresh        wait for a fresh inventory snapshot
+  --no-icons     print agent names instead of glyphs (same as RWORKER_ICONS=0
+                 or NO_NERD_FONTS)
   -w, --watch    redraw the table in place every -n seconds (default 5),
                  marking rows: + new, ~ changed (status, IP, owner, expiry,
                  flavor), - gone. q quits, any other key refreshes now.

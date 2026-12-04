@@ -70,7 +70,7 @@ flag setup --jobs=count builds Nix runs at once on the entry
 flag setup --features=features comma-separated system features
 values job
 values count 50 200 1000
-values interval 1 2 5 10
+values interval 1 2 5 10 30
 values arch x86_64 aarch64
 flag up --extra-ssh-key=key add an SSH public key (repeatable)
 flag exec --extra-ssh-key=key add an SSH public key (repeatable)
@@ -139,6 +139,7 @@ flag ssh -l=user log in as this user (like ssh -l)
 flag ssh -i=file log in with this private key file (like ssh -i)
 flag ssh --identity=file long form of -i
 flag machines --fresh wait for a fresh inventory snapshot
+flag machines --no-icons print agent names instead of glyphs
 flag start --local run on this machine's job directory instead of a worker (no worker argument)
 flag jobs --local run on this machine's job directory instead of a worker (no worker argument)
 flag ps --local run on this machine's job directory instead of a worker (no worker argument)
@@ -200,7 +201,6 @@ values id-re
 values agent claude codex agy opencode gemini copilot shell nixbot
 values agent-re claude codex agy opencode gemini copilot shell nixbot
 values user rworker pschmitt nix-remote-builder
-values interval 2 5 10 30
 dynamic profile topic topic-re agent agent-re id id-re
 worker down extend topic claim ssh sync prune inspect start jobs ps logs wait
 global --json force JSON output

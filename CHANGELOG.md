@@ -86,6 +86,8 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- `rworker ls --no-icons` is listed in the help and completes in Bash and Zsh; the duplicate `interval` value set in the command spec is merged.
+
 - The NixOS module's restarting services wait 5 seconds between attempts, so one bad configuration no longer exhausts the start limit within a second and leaves the unit failed.
 
 - The NixOS module asserts that `user`, `group` and the autoscaler accounts exist instead of failing at runtime, and that the GitHub and GitLab runner `serverName`s differ.
