@@ -59,6 +59,8 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- `RWORKER_PROBE_TIMEOUT=inf` (or a huge value) no longer panics; it is capped at a day.
+
 - Redacted logs also mask `AWS_SECRET_ACCESS_KEY`, `SECRET`, `PASS`, `private_key` and `credentials` values.
 
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.

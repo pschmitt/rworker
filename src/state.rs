@@ -322,15 +322,20 @@ pub fn worker_field(ctx: &Ctx, name: &str, field: &str) -> R<String> {
 }
 
 fn probe_timeout() -> Duration {
-    let raw = crate::ctx::env_or("RWORKER_PROBE_TIMEOUT", "4");
+    parse_probe_timeout(&crate::ctx::env_or("RWORKER_PROBE_TIMEOUT", "4"))
+}
+
+fn parse_probe_timeout(raw: &str) -> Duration {
     let (num, mult) = match raw.chars().last() {
         Some('s') => (&raw[..raw.len() - 1], 1.0),
         Some('m') => (&raw[..raw.len() - 1], 60.0),
         Some('h') => (&raw[..raw.len() - 1], 3600.0),
         Some('d') => (&raw[..raw.len() - 1], 86400.0),
-        _ => (raw.as_str(), 1.0),
+        _ => (raw, 1.0),
     };
-    Duration::from_secs_f64(num.parse::<f64>().unwrap_or(4.0).max(0.0) * mult)
+    // `inf` or a huge value would panic in `from_secs_f64`; cap at a day.
+    let secs = (num.parse::<f64>().unwrap_or(4.0).max(0.0) * mult).min(86400.0);
+    Duration::try_from_secs_f64(secs).unwrap_or(Duration::from_secs(4))
 }
 
 /// Does anything answer on port 22 within the probe timeout?
@@ -586,4 +591,20 @@ pub fn rsync_e(opts: &[String]) -> String {
         .collect();
     s.push_str(&args.join(" "));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_probe_timeout;
+    use std::time::Duration;
+
+    #[test]
+    fn probe_timeout_survives_odd_values() {
+        assert_eq!(parse_probe_timeout("4"), Duration::from_secs(4));
+        assert_eq!(parse_probe_timeout("2m"), Duration::from_secs(120));
+        assert_eq!(parse_probe_timeout("inf"), Duration::from_secs(86400));
+        assert_eq!(parse_probe_timeout("nan"), Duration::ZERO);
+        assert_eq!(parse_probe_timeout("-3"), Duration::ZERO);
+        assert_eq!(parse_probe_timeout("junk"), Duration::from_secs(4));
+    }
 }
