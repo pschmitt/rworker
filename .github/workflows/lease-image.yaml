@@ -4,17 +4,25 @@ on:
     branches: [main]
     paths:
       - .github/workflows/lease-image.yaml
+      - Cargo.lock
+      - Cargo.toml
       - flake.lock
       - flake.nix
       - nix/lease-image.nix
+      - nix/package.nix
+      - src/**
       - scripts/github-job-agent.py
       - tests/lease-image.sh
   pull_request:
     paths:
       - .github/workflows/lease-image.yaml
+      - Cargo.lock
+      - Cargo.toml
       - flake.lock
       - flake.nix
       - nix/lease-image.nix
+      - nix/package.nix
+      - src/**
       - scripts/github-job-agent.py
       - tests/lease-image.sh
   workflow_dispatch: {}
