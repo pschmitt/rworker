@@ -25,7 +25,11 @@ printf '%s\n' "$$" > "$staging/pid" || exit 1
 topic=${2:-}
 topic=${topic//[[:cntrl:]]/ }
 [[ -z "$topic" ]] || printf '%s\n' "${topic:0:255}" > "$staging/topic" || exit 1
-mv -T -- "$staging" "$job" || exit 1
+if ! mv -T -- "$staging" "$job" 2>/dev/null
+then
+  printf 'a job named exec already exists on this worker\n' >&2
+  exit 1
+fi
 trap - EXIT
 umask "$previous_umask"
 

@@ -57,6 +57,18 @@ pub fn cmd_down(ctx: &Ctx, args: &[String]) -> R {
     Ok(())
 }
 
+/// A builders line is split at whitespace, with no way to quote: a key path
+/// containing it would silently name another file.
+fn builders_path_ok(ctx: &Ctx, identity: &str) -> R {
+    if identity.chars().any(char::is_whitespace) {
+        ctx.err(&format!(
+            "The identity path {identity:?} contains whitespace, which a Nix builders line cannot hold; use a path without it"
+        ));
+        return Err(Fail(2));
+    }
+    Ok(())
+}
+
 pub fn cmd_extend(ctx: &Ctx, args: &[String]) -> R {
     let mut remote = vec!["extend".to_string()];
     remote.extend(args.iter().cloned());
@@ -576,6 +588,7 @@ fn gateway_builder(ctx: &Ctx, options: GatewayArgs) -> R {
         .identity
         .or_else(|| env("RWORKER_BUILDER_IDENTITY"))
         .unwrap_or_else(|| "-".into());
+    builders_path_ok(ctx, &identity)?;
     let hosted = options
         .selector
         .as_deref()
@@ -651,6 +664,7 @@ pub fn cmd_builder(ctx: &Ctx, args: &[String]) -> R {
     if std::fs::File::open(&identity).is_err() {
         identity = "-".to_string();
     }
+    builders_path_ok(ctx, &identity)?;
     let (line, ssh_config) = if let Some((forge, _)) = hosted {
         let profile = state::worker_field(ctx, name, "profile")?;
         let Some(profile) =

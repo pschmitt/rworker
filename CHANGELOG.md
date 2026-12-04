@@ -59,6 +59,8 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- `exec` says "a job named exec already exists on this worker" instead of a bare `mv` error when the job name is taken, and `setup nix builder` refuses an identity path with whitespace, which a builders line cannot hold.
+
 - In the TUI, `N` (push the Nix cache credentials) and `K` (reissue the niks3 token) ask for confirmation before acting on a worker.
 
 - The TUI log preview keeps lines in order when stderr lines were already queued.
