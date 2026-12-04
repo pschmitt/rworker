@@ -68,7 +68,10 @@ pub(super) fn list(cfg: &Value) -> Result<Value, String> {
         .collect();
     let mut servers = BTreeMap::new();
     for server in &list {
-        let name = setting(server, "Name")?;
+        let Ok(name) = setting(server, "Name") else {
+            eprintln!("Skipping a server without a name in the OpenStack listing");
+            continue;
+        };
         let properties = server["Properties"]
             .as_object()
             .cloned()
@@ -80,7 +83,13 @@ pub(super) fn list(cfg: &Value) -> Result<Value, String> {
     let images = image_labels(&compute, servers.values().map(|(server, _)| *server));
     let mut workers = Vec::new();
     for (name, (server, kind)) in servers {
-        let mut worker = info(cfg, name, server, &kind, peers.get(name), devices.get(name))?;
+        let mut worker = match info(cfg, name, server, &kind, peers.get(name), devices.get(name)) {
+            Ok(worker) => worker,
+            Err(error) => {
+                eprintln!("Skipping worker {name} in the inventory: {error}");
+                continue;
+            }
+        };
         let image = worker["image_id"].as_str().and_then(|id| images.get(id));
         // From the worker's Glance image (set at publish time): `icon` is a
         // Nerd Font glyph for the consoles only, `ls --json` drops it.
