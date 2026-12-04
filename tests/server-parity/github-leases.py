@@ -285,7 +285,7 @@ else:
             queued = control(f"{provider}-up", runner, "2m", public_key, "operator@fixture", "queued")
             assert queued["topic"] == "queued" and "agent_id" not in queued
             record = state / queued["id"] / "lease.json"
-            queued["expires_at"] = 1
+            queued["expires_at"] = int(time.time()) - 60  # expired, but not old enough to be pruned
             record.write_text(json.dumps(queued))
             control(f"{provider}-reap")
             assert (root / "cancelled").exists()
