@@ -3332,6 +3332,7 @@ function followInventory() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(url);
   stream = socket;
+  socket.onopen = () => { if (state.token) socket.send(state.token); };
   socket.onmessage = ({data}) => {
     if (data === "updated" && state.view === "workers") refresh();
     if (data === "jobs") refreshJobs();

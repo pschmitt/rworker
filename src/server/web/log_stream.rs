@@ -215,7 +215,7 @@ fn log_args(view: &str, worker: &str, job: Option<&str>) -> Result<Vec<String>, 
     Ok(args)
 }
 
-async fn authenticate(socket: &mut WebSocket) -> bool {
+pub(super) async fn authenticate(socket: &mut WebSocket) -> bool {
     let Ok(Some(Ok(Message::Text(token)))) = timeout(Duration::from_secs(5), socket.recv()).await
     else {
         return false;

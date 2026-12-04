@@ -18,6 +18,8 @@ mod terminal;
 
 const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 static REQUESTS: Semaphore = Semaphore::const_new(8);
+/// Open update sockets; each polls the inventory every 250 ms.
+static UPDATES: Semaphore = Semaphore::const_new(32);
 
 type Failure = (StatusCode, &'static str);
 const BAD_REQUEST: Failure = (StatusCode::BAD_REQUEST, "Invalid request.");
@@ -159,7 +161,28 @@ async fn updates(
     if !same_origin(&headers) {
         return failure((StatusCode::FORBIDDEN, "Invalid WebSocket origin."));
     }
-    super::inventory_api::upgrade_inventory(dir, false, Some(jobs_signal()), upgrade)
+    // Like the log sockets: a proxy user is authorized by the headers, a
+    // token holder by the first message (browsers cannot set headers).
+    let check = authorized(&headers);
+    if let Err(error) = check
+        && error.0 != StatusCode::UNAUTHORIZED
+    {
+        return failure(error);
+    }
+    let Ok(permit) = UPDATES.try_acquire() else {
+        return failure((StatusCode::SERVICE_UNAVAILABLE, "Too many update streams."));
+    };
+    upgrade
+        .max_message_size(1024)
+        .max_frame_size(1024)
+        .on_upgrade(move |mut socket| async move {
+            let _permit = permit;
+            if check.is_err() && !log_stream::authenticate(&mut socket).await {
+                return;
+            }
+            super::inventory_api::stream_inventory(dir, false, Some(jobs_signal()), socket).await;
+        })
+        .into_response()
 }
 
 /// A counter bumped on every job event the collector records (for all

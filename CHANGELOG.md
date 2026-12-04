@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The web console's update socket requires the console token (or the proxy user) like the log and terminal sockets, and at most 32 are open at a time.
+
 - The controller validates `up --ssh-key` itself instead of trusting the client, so key options or extra lines cannot reach the worker's authorized_keys.
 
 - The pool autoscaler no longer gets stuck on broken workers. An adopted worker that cannot be recovered within three boot timeouts, or whose server is in ERROR, is deleted instead of blocking scale-up forever. A ready worker that fails its SSH probe for `unreachableSeconds` (default 30 minutes) is deleted instead of being kept as busy past its lifetime. A failing worker, metadata update, ad-hoc reap or demand source is logged and skipped instead of aborting the whole pass, and the reaper goes on with the remaining workers after one fails.

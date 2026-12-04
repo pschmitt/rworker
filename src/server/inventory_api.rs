@@ -60,7 +60,7 @@ pub(super) fn upgrade_inventory(
         .on_upgrade(move |socket| stream_inventory(dir, send_snapshot, jobs, socket))
 }
 
-async fn stream_inventory(
+pub(super) async fn stream_inventory(
     dir: PathBuf,
     send_snapshot: bool,
     mut jobs: Option<tokio::sync::watch::Receiver<u64>>,
@@ -100,7 +100,9 @@ async fn stream_inventory(
             }
             message = socket.recv() => {
                 match message {
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    // A console sends its token even when the proxy already
+                    // authenticated it.
+                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Text(_))) => continue,
                     _ => return,
                 }
             }
