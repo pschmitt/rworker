@@ -22,6 +22,8 @@ use crate::github_profiles::{Forge, WORKER_SUFFIX_BYTES, valid_worker_suffix};
 const MAX_LEASE_SECONDS: u64 = 7200;
 const MESH_KEY_TTL: u64 = 600;
 const MESH_SETUP_TIMEOUT: u64 = 300;
+/// How long an expired lease directory is kept before `reap` removes it.
+const LEASE_RETENTION_SECONDS: u64 = 7 * 86400;
 
 #[derive(Serialize, Deserialize)]
 struct Lease {
@@ -403,9 +405,67 @@ pub(super) fn run(
                     eprintln!("Reconcile worker lease: {error}");
                 }
             }
+            prune(root);
             Ok(Value::Null)
         }
         _ => Err("Invalid worker lease arguments".into()),
+    }
+}
+
+/// The leases to delete: expired for longer than the retention, except the
+/// newest one per profile that observed a disk size (`profiles` shows it).
+fn prunable(leases: &[(PathBuf, Lease)], now: u64) -> Vec<&PathBuf> {
+    let mut newest: std::collections::HashMap<(&str, &str), u64> = Default::default();
+    for (_, lease) in leases.iter().filter(|(_, lease)| lease.disk.is_some()) {
+        let entry = newest
+            .entry((&lease.repository, &lease.profile))
+            .or_default();
+        *entry = (*entry).max(lease.created_at);
+    }
+    leases
+        .iter()
+        .filter(|(_, lease)| {
+            lease.expires_at.saturating_add(LEASE_RETENTION_SECONDS) < now
+                && !(lease.disk.is_some()
+                    && newest.get(&(lease.repository.as_str(), lease.profile.as_str()))
+                        == Some(&lease.created_at))
+        })
+        .map(|(dir, _)| dir)
+        .collect()
+}
+
+/// Remove old lease directories and their `names/` aliases; every `reap`
+/// and inventory pass opens each lease, so they must not pile up.
+fn prune(root: &Path) {
+    let leases: Vec<_> = directories(root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|dir| Some((dir.clone(), read_lease(&dir).ok()?)))
+        .collect();
+    for dir in prunable(&leases, now()) {
+        let result = (|| {
+            let guard = File::open(dir.join("lock")).map_err(|error| error.to_string())?;
+            lock(&guard)?;
+            // Read again under the lock: nothing may have touched it since.
+            let lease = read_lease(dir).map_err(|error| error.to_string())?;
+            if lease.expires_at.saturating_add(LEASE_RETENTION_SECONDS) >= now() {
+                return Ok(());
+            }
+            if let Some(suffix) = &lease.worker_suffix
+                && valid_worker_suffix(suffix)
+            {
+                match fs::remove_file(root.join("names").join(suffix)) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        return Err(error.to_string());
+                    }
+                    _ => {}
+                }
+            }
+            fs::remove_dir_all(dir).map_err(|error| error.to_string())
+        })();
+        if let Err(error) = result {
+            eprintln!("Prune worker lease {}: {error}", dir.display());
+        }
     }
 }
 
@@ -1065,5 +1125,51 @@ mod mesh_setup_tests {
         assert!(!mesh_allowed(&config, "linux-arm64", "tailscale"));
         assert!(!mesh_allowed(&config, "linux-x64", "other"));
         assert!(config["meshProfiles"]["linux-x64"]["tailscale"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    fn lease(profile: &str, created_at: u64, expires_at: u64, disk: bool) -> Lease {
+        let mut value = json!({
+            "id": "x", "repository": "r", "profile": profile, "expires_at": expires_at,
+            "run_id": null, "state": "ended", "created_at": created_at,
+        });
+        if disk {
+            value["disk"] = json!({"total_bytes": 1});
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn old_leases_go_but_the_newest_disk_observation_stays() {
+        let now = 100 * 86400;
+        let old = 10 * 86400;
+        let leases = [
+            (
+                PathBuf::from("recent"),
+                lease("a", now - 100, now + 60, false),
+            ),
+            (PathBuf::from("old"), lease("a", old, old + 7200, false)),
+            (
+                PathBuf::from("old-disk"),
+                lease("a", old + 1, old + 7200, true),
+            ),
+            (
+                PathBuf::from("older-disk"),
+                lease("a", old - 1, old + 7200, true),
+            ),
+            (
+                PathBuf::from("other-disk"),
+                lease("b", old, old + 7200, true),
+            ),
+        ];
+        let gone: Vec<_> = prunable(&leases, now)
+            .into_iter()
+            .map(|dir| dir.to_str().unwrap())
+            .collect();
+        assert_eq!(gone, ["old", "older-disk"]);
     }
 }

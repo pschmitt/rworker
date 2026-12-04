@@ -3,6 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+- `reap` removes CI lease directories and their name aliases a week after they expired (keeping the newest disk observation per profile), so the lease state no longer grows without bound.
+
 - A CI lease's lock is no longer held while the controller asks GitHub or GitLab for the run status or cancels it, so heartbeats and status requests are not stalled behind a slow provider.
 
 - The runner agent API removes a stale socket before binding, so it starts again after a crash.
