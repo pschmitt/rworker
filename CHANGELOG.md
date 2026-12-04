@@ -5,7 +5,9 @@
 - The web console follows the controller over one WebSocket of typed messages (inventory, jobs, events, worker creations, heartbeat) instead of several timers and a polling fallback. When the connection drops or comes back it shows "Reconnecting…" and catches up with the ETagged endpoints; an idle console makes no requests. Its sign-in, 60-second watchdog and reconnect backoff are unchanged.
 
 - Creating a worker in the web console no longer holds one request open for up to 15 minutes: the console gets an answer at once and follows the creation, which keeps running on the controller if the page is reloaded or a proxy drops the connection, and shows the error if it fails. At most four workers are created at once. A creation that overruns 15 minutes is asked to stop with SIGTERM and killed only a minute later.
+
 - The controller is now the Cargo feature `server` (on by default, like `web`, which needs it): building with `--no-default-features` gives a client-only `rworker` without the controller code, and `rworker server` then says the build has no server. The flake has a `client` package built that way.
+
 - `ls -n` and `tui -n` check the refresh interval the same way as `events`: digits only and at least 1. A number too large for 64 bits is now an error instead of falling back to 5 seconds, and `tui -n +5` is refused.
 
 - Ctrl-C or SIGTERM during `up` on an OpenStack profile now ends the control host's `up` and deletes the worker it was creating, instead of leaving it to expire; `up --ssh` also deletes the worker when interrupted while waiting for SSH. Cancelling a CI lease after SIGTERM no longer kills its own cancel request.
@@ -141,6 +143,7 @@
 - The NixOS module asserts that `user`, `group` and the autoscaler accounts exist instead of failing at runtime, and that the GitHub and GitLab runner `serverName`s differ.
 
 - The NixOS module refuses secret paths (`web.tokenFile`, `web.identityFile`, `logCache.identityFile`, `api.https.certificateKeyFile`, `builderClient.identityFile`) that point into the world-readable Nix store.
+
 - SSH connection sockets stay within the Unix socket path limit: with a long `XDG_STATE_HOME` they move to a short private directory under `XDG_RUNTIME_DIR` (or `/tmp`) instead of failing to connect.
 
 - Pressing TAB several times in a row no longer starts several background refreshes of the worker list: only one runs at a time and the others exit at once.
