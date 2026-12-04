@@ -2885,9 +2885,12 @@ function toggleField(title, name, detail, checked = false, ic) {
   return label;
 }
 
+let formTicket = 0;
 async function form(action, worker, options = {}) {
   if (!state.authenticated) return;
   closeMenu();
+  // Another form() call may start while the profiles load; the latest wins.
+  const ticket = ++formTicket;
   currentAction = { action, ...(worker ? { worker: worker.name } : {}) };
   const dialog = $("dialog");
   const [title, submit] = formTitles[action];
@@ -2903,10 +2906,11 @@ async function form(action, worker, options = {}) {
   fields.replaceChildren();
   if (action === "create") {
     let profiles = state.rows.profiles;
+    let profilesFailed = false;
     if (!profiles) {
-      try { profiles = await request("profiles"); state.rows.profiles = profiles; } catch { profiles = []; }
+      try { profiles = await request("profiles"); state.rows.profiles = profiles; } catch { profiles = []; profilesFailed = true; }
     }
-    if (!state.authenticated) return;
+    if (!state.authenticated || ticket !== formTicket) return;
     const live = (state.rows.workers || []).filter((row) => !row.retired && !isPool(row)).length;
     $("dialog-note").textContent = live ? `${live} ad-hoc worker${live === 1 ? "" : "s"} running` : "";
     const initial = options.profile || profiles.find((item) => item.default)?.name || profiles[0]?.name || "standard";
@@ -2925,7 +2929,10 @@ async function form(action, worker, options = {}) {
           el("span", null, el("strong", null, profile.name), profile.default ? el("span", "tag default", "default") : null, el("small", null, sub || profile.flavor || "")),
           profile.arch ? el("span", "tag", profile.arch) : el("span")));
       }
-    } else list.append(field("Profile name", "profile", { value: initial }));
+    } else {
+      if (profilesFailed) list.append(el("p", "muted", "The profile list could not be loaded. Enter the profile name instead."));
+      list.append(field("Profile name", "profile", { value: initial }));
+    }
     picker.append(list);
     fields.append(picker, lifetimeField(options.ttl || "2h", "Workers still in use when their lease ends get up to an hour of grace."),
       field("Topic", "topic", { value: options.topic || "", required: false, placeholder: "What is this worker for?", attrs: { maxlength: "255" } }),
