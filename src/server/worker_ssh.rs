@@ -561,13 +561,13 @@ mod operator_key_tests {
         ));
     }
 
-    const PHONE: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB pschmitt@p11";
-    const DESK: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC pschmitt@fnuc";
+    const PHONE: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB pschmitt@phone";
+    const DESK: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC pschmitt@desk";
 
     #[test]
     fn only_the_operators_devices_get_the_operator_keys() {
-        assert!(owned_by("pschmitt@zf10", "pschmitt"));
-        assert!(!owned_by("someone@zf10", "pschmitt"));
+        assert!(owned_by("pschmitt@tablet", "pschmitt"));
+        assert!(!owned_by("someone@tablet", "pschmitt"));
         assert!(!owned_by("pschmitt", "pschmitt"));
         assert!(!owned_by("pschmitt@", "pschmitt"));
         assert!(!owned_by("pschmitt@a@b", "pschmitt"));

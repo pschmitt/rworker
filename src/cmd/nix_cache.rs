@@ -699,7 +699,7 @@ mod tests {
         json!({
             "access-tokens": {"value": {
                 "github.com": "ghp_secret",
-                "git.wiit.one": "PAT:glpat_secret",
+                "git.example.com": "PAT:glpat_secret",
                 "bad.example": "has space",
                 "hash.example": "tok#en",
             }},
@@ -712,7 +712,7 @@ mod tests {
     fn tokens_are_sorted_and_unsafe_entries_dropped() {
         let t = access_tokens(&cfg(), &[]);
         let hosts: Vec<&str> = t.iter().map(|(h, _)| h.as_str()).collect();
-        assert_eq!(hosts, ["git.wiit.one", "github.com"]);
+        assert_eq!(hosts, ["git.example.com", "github.com"]);
     }
 
     #[test]
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn derived_settings_name_hosts_but_never_carry_a_token() {
         let d = derive(&cfg());
-        assert_eq!(d["auth_hosts"], json!(["git.wiit.one", "github.com"]));
+        assert_eq!(d["auth_hosts"], json!(["git.example.com", "github.com"]));
         assert_eq!(d["substituters"], json!(["s3://b?profile=niks3"]));
         assert_eq!(d["profiles"], json!(["niks3"]));
         let text = d.to_string();

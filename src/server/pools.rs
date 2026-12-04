@@ -184,7 +184,7 @@ mod tests {
             pools.classify("circus-worker-1", &none),
             Some(Kind::Pool("circus".into()))
         );
-        assert_eq!(pools.classify("rofl-15", &none), None);
+        assert_eq!(pools.classify("host-15", &none), None);
     }
 
     #[test]

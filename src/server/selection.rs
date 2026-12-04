@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn unknown_servers_are_never_selected() {
-        assert!(Target::new("rofl-15", None, true).is_err());
+        assert!(Target::new("host-15", None, true).is_err());
     }
 
     #[test]

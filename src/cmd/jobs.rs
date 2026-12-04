@@ -1532,9 +1532,9 @@ mod tests {
 
     #[test]
     fn collector_polls_only_its_operators_ad_hoc_workers() {
-        let own = json!({"name": "adhoc-1", "kind": "adhoc", "owner": "pschmitt@fnuc"});
+        let own = json!({"name": "adhoc-1", "kind": "adhoc", "owner": "pschmitt@laptop"});
         let other = json!({"name": "adhoc-2", "kind": "adhoc", "owner": "alice@laptop"});
-        let pool = json!({"name": "circus-1", "kind": "circus", "owner": "circus@rofl-10"});
+        let pool = json!({"name": "circus-1", "kind": "circus", "owner": "circus@control"});
         assert!(collector_reaches("pschmitt", &own));
         assert!(!collector_reaches("pschmitt", &other));
         assert!(!collector_reaches("pschmitt", &pool));
