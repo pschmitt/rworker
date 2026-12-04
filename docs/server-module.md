@@ -21,12 +21,14 @@ and the builder gateway in [On-demand Nix builders](nix-builders.md).
 
 ## Rules for every option
 
-- Options that name a file take a path **at runtime** (a secret provisioned by
-  sops-nix, agenix or similar). The module refuses `settingsFile`,
-  `autoscaler.settingsFile`, `autoscalers.<name>.settingsFile`,
+- Options that name a secret file take a path **at runtime** (a secret
+  provisioned by sops-nix, agenix or similar). The module refuses
   `web.tokenFile`, `web.identityFile`, `logCache.identityFile`,
   `api.https.certificateKeyFile` and `builderClient.identityFile` when they
-  point into the Nix store, which everyone can read.
+  point into the Nix store, which everyone can read. Settings files
+  (`settingsFile`, `autoscaler.settingsFile`, `autoscalers.<name>.settingsFile`)
+  may be generated into the store, as long as they only name the credential
+  files instead of holding credentials.
 - The module does not create accounts. `user` and `group`, and the accounts of
   the autoscalers, must exist in `users.users` and `users.groups`; an
   assertion names the missing one.

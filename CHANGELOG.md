@@ -114,7 +114,7 @@
 
 - The NixOS module asserts that `user`, `group` and the autoscaler accounts exist instead of failing at runtime, and that the GitHub and GitLab runner `serverName`s differ.
 
-- The NixOS module refuses secret paths (`settingsFile`, `web.tokenFile`, `web.identityFile`, `logCache.identityFile`, `api.https.certificateKeyFile`, `builderClient.identityFile` and the autoscaler settings files) that point into the world-readable Nix store.
+- The NixOS module refuses secret paths (`web.tokenFile`, `web.identityFile`, `logCache.identityFile`, `api.https.certificateKeyFile`, `builderClient.identityFile`) that point into the world-readable Nix store.
 - SSH connection sockets stay within the Unix socket path limit: with a long `XDG_STATE_HOME` they move to a short private directory under `XDG_RUNTIME_DIR` (or `/tmp`) instead of failing to connect.
 
 - Pressing TAB several times in a row no longer starts several background refreshes of the worker list: only one runs at a time and the others exit at once.

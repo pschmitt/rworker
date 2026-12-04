@@ -167,9 +167,14 @@ assert builtins.length (failedAssertions (defaultApp // { repository = null; }))
 assert
   builtins.length (
     builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (failures {
-      services.rworker.settingsFile = nixpkgs.lib.mkForce "/nix/store/x-settings.json";
+      services.rworker.web.tokenFile = nixpkgs.lib.mkForce "/nix/store/x-token";
     })
   ) == 1;
+# Settings files only name the credential files: a generated store path is fine.
+assert
+  builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (failures {
+    services.rworker.settingsFile = nixpkgs.lib.mkForce "/nix/store/x-settings.json";
+  }) == [ ];
 assert
   builtins.length (
     builtins.filter (nixpkgs.lib.hasInfix "must exist") (failures {

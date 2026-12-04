@@ -599,9 +599,9 @@ in
     (lib.mkIf cfg.enable {
       assertions =
         let
+          # Settings files may be generated into the store: they name the
+          # credential files rather than holding the credentials.
           secretPaths = {
-            inherit (cfg) settingsFile;
-            "autoscaler.settingsFile" = lib.optionalString cfg.autoscaler.enable cfg.autoscaler.settingsFile;
             "web.tokenFile" = lib.optionalString cfg.web.enable cfg.web.tokenFile;
             "web.identityFile" = lib.optionalString (cfg.web.identityFile != null) cfg.web.identityFile;
             "logCache.identityFile" = lib.optionalString (
@@ -612,10 +612,7 @@ in
             ) cfg.api.https.certificateKeyFile;
             "builderClient.identityFile" =
               lib.optionalString cfg.builderClient.enable cfg.builderClient.identityFile;
-          }
-          // lib.mapAttrs' (
-            name: autoscaler: lib.nameValuePair "autoscalers.${name}.settingsFile" autoscaler.settingsFile
-          ) cfg.autoscalers;
+          };
         in
         lib.mapAttrsToList (name: path: {
           assertion = notInStore path;
