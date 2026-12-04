@@ -377,19 +377,16 @@ def exec(name: str, command: str, workdir: str | None = None,
     topic: ALWAYS set it - a few words on what this job is for ("cargo test");
     jobs, the TUI and the web console show it.
     """
+    if not 1 <= timeout_seconds <= 3600:
+        raise ToolError("exec requires timeout_seconds 1–3600")
     job = start(name, command, workdir=workdir, topic=topic)
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        listing = run("jobs", name, timeout=60)
-        for row in listing.splitlines():
-            fields = row.split("\t")
-            if len(fields) >= 2 and fields[0] == job and fields[1].startswith("exit "):
-                output, truncated = tail(run("logs", name, job, "--lines", "200", timeout=60))
-                return {"job": job, "exit_code": int(fields[1][5:]),
-                        "stdout": output, "stderr": "", "truncated": truncated}
-        time.sleep(min(2, max(0, deadline - time.monotonic())))
-    return {"job": job, "exit_code": None,
-            "error": "timed out; job continues, use logs()"}
+    result = wait(name, job, timeout_seconds=timeout_seconds, lines=200)
+    if result.get("timed_out"):
+        return {"job": job, "exit_code": None,
+                "error": "timed out; job continues, use logs()"}
+    return {"job": job, "exit_code": result.get("exit_code"),
+            "state": result.get("state"), "stdout": result["log"], "stderr": "",
+            "truncated": result["truncated"]}
 
 
 @mcp.tool()

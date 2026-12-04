@@ -1,6 +1,7 @@
 """Check MCP argument forwarding and registered job handling."""
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -102,14 +103,30 @@ class WorkerMcpTest(unittest.TestCase):
                 run.call_args.args,
                 ("ls", "--json", "--agent-id", "claude-code:abc"))
 
-    def test_exec_uses_registered_job_and_returns_exit_status(self):
+    def test_exec_starts_a_job_and_waits_for_its_exit_status(self):
         module = self.module
-        with patch.object(module, "run", side_effect=["job-123\n", "job-123\texit 7\ttoday\n", "output\n"]) as run:
-            result = module.exec("worker", "exit 7")
+        waited = {"state": "exit 7", "exit_code": 7, "timed_out": False, "log": "output\n"}
+        with patch.object(module, "run", side_effect=["job-123\n", json.dumps(waited)]) as run:
+            result = module.exec("worker", "exit 7", timeout_seconds=30)
         self.assertEqual(result["job"], "job-123")
         self.assertEqual(result["exit_code"], 7)
         self.assertIn("output", result["stdout"])
         self.assertEqual(run.call_args_list[0].args, ("start", "worker", "--", "exit 7"))
+        self.assertEqual(
+            run.call_args_list[1].args,
+            ("wait", "worker", "job-123", "--timeout", "30", "--lines", "200", "--json"))
+
+    def test_exec_reports_a_timeout_and_checks_the_limit_first(self):
+        module = self.module
+        waited = {"state": "running", "exit_code": None, "timed_out": True, "log": ""}
+        with patch.object(module, "run", side_effect=["job-9\n", json.dumps(waited)]):
+            result = module.exec("worker", "sleep 99", timeout_seconds=1)
+        self.assertIsNone(result["exit_code"])
+        self.assertIn("timed out", result["error"])
+        with patch.object(module, "start") as start:
+            with self.assertRaises(FakeToolError):
+                module.exec("w", "make", timeout_seconds=0)
+            start.assert_not_called()
 
     def test_job_topics(self):
         with patch.object(self.module, "run", return_value="job-1\n") as run:
@@ -117,8 +134,10 @@ class WorkerMcpTest(unittest.TestCase):
             self.assertEqual(run.call_args.args, ("start", "w", "--topic", "release build", "--", "make"))
             self.module.setup_register_log_file("w", "job", "/tmp/x.log", topic="log of x")
             self.assertEqual(run.call_args.args[-2:], ("--topic", "log of x"))
-        with patch.object(self.module, "start", return_value="job-1") as start:
-            self.module.exec("w", "make", timeout_seconds=0, topic="release build")
+        with patch.object(self.module, "start", return_value="job-1") as start, patch.object(
+            self.module, "wait", return_value={"log": "", "truncated": False}
+        ):
+            self.module.exec("w", "make", topic="release build")
             start.assert_called_once_with("w", "make", workdir=None, topic="release build")
 
     def test_log_snapshot_flags(self):
