@@ -996,7 +996,10 @@ fn ssh_target(ctx: &Ctx, name: &str, user: &str) -> R<(Vec<String>, String)> {
 /// the fresh peer, so retry the connection for a little while.
 pub fn connect(ctx: &Ctx, name: &str, user: &str, topic: &str) -> R {
     let (opts, login) = ssh_target(ctx, name, user)?;
-    wait_for_ssh(ctx, name, &opts, &login)?;
+    if !wait_for_ssh(ctx, name, &opts, &login)? {
+        ctx.err(&format!("{name} did not become reachable over SSH"));
+        return Err(Fail(1));
+    }
     crate::ctx::status(proc::run(ctx, &mut session_ssh(&opts, &login, topic))?)
 }
 

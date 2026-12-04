@@ -59,6 +59,8 @@
 - A console request that the controller never answers now fails after a timeout instead of freezing refresh while the status still says "Live".
 
 - A burst of console requests (a second tab, a create in flight) now waits up to three seconds for a free slot before the console answers "busy".
+- `up --ssh` (and `ssh --create`) exits 1 with a message when the new worker never accepts SSH, instead of starting the session anyway.
+
 - Abbreviated worker names now resolve at the right position for `setup nix cache|auth|builder|upload-blob NAME` and `logs topic:TEXT NAME`.
 
 - A respawned `logs -f` follower (all workers) no longer prints the last lines again, and the control socket path of the job cache checks the operator like the SSH path does.
