@@ -1316,7 +1316,13 @@ mod mesh_setup_tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("lock"), "").unwrap();
-        let lease = Lease {
+        write_lease(&dir, &queued_lease()).unwrap();
+        dir
+    }
+
+    /// A lease waiting for its job, for the project `example/project`.
+    pub(super) fn queued_lease() -> Lease {
+        Lease {
             id: "0".repeat(32),
             worker_suffix: None,
             repository: "example/project".into(),
@@ -1339,9 +1345,7 @@ mod mesh_setup_tests {
             mesh_setup_supported: false,
             mesh_setup: None,
             claiming: None,
-        };
-        write_lease(&dir, &lease).unwrap();
-        dir
+        }
     }
 
     fn request(capabilities: &[String]) -> ClaimRequest<'_> {
@@ -1463,6 +1467,558 @@ mod mesh_setup_tests {
         assert_eq!(cached[0]["stale"], true);
 
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod lease_flow_tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::mesh_setup_tests::queued_lease;
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const HOST_KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
+
+    /// A state directory holding one lease.
+    struct Fixture {
+        root: PathBuf,
+        id: String,
+    }
+
+    impl Fixture {
+        fn new(edit: impl FnOnce(&mut Lease)) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "rworker-leases-{}-{}",
+                std::process::id(),
+                random_hex::<4>().unwrap()
+            ));
+            let mut lease = queued_lease();
+            edit(&mut lease);
+            let dir = root.join(&lease.id);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("lock"), "").unwrap();
+            write_lease(&dir, &lease).unwrap();
+            Self { root, id: lease.id }
+        }
+
+        /// A lease that was claimed, holding `TOKEN`'s credential.
+        fn claimed() -> Self {
+            Self::new(|lease| {
+                lease.state = LeaseState::Claimed;
+                lease.token_hash = Some(hash(TOKEN));
+            })
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.root.join(&self.id)
+        }
+
+        fn lease(&self) -> Lease {
+            read_lease(&self.dir()).unwrap()
+        }
+
+        fn settings(&self) -> Value {
+            json!({"githubActions": {
+                "repository": "example/project",
+                "stateDirectory": self.root,
+            }})
+        }
+
+        fn update(
+            &self,
+            token: &str,
+            endpoint: Option<Endpoint>,
+            result: Option<MeshResult>,
+        ) -> Result<Option<Value>, String> {
+            agent_update(&self.settings(), &self.id, token, endpoint, result)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn hash(token: &str) -> String {
+        STANDARD.encode(ring::digest::digest(
+            &ring::digest::SHA256,
+            token.as_bytes(),
+        ))
+    }
+
+    fn endpoint(port: u16, host_key: &str, user: Option<&str>) -> Endpoint {
+        Endpoint {
+            port,
+            host_key: host_key.into(),
+            user: user.map(str::to_owned),
+        }
+    }
+
+    fn job(id: &str, requested_ago: u64, dispatched: bool) -> MeshSetup {
+        MeshSetup {
+            id: id.into(),
+            provider: "tailscale".into(),
+            requested_at: now() - requested_ago,
+            dispatched,
+            result: None,
+        }
+    }
+
+    // agent_update
+
+    #[test]
+    fn an_agent_needs_the_credential_of_its_lease() {
+        let fixture = Fixture::claimed();
+        let invalid = Err("Invalid lease credential".to_owned());
+        assert_eq!(fixture.update("short", None, None), invalid);
+        assert_eq!(fixture.update(&"f".repeat(64), None, None), invalid);
+        assert_eq!(fixture.update(TOKEN, None, None), Ok(None));
+
+        // The same credential does not open another project's lease.
+        let mut settings = fixture.settings();
+        settings["githubActions"]["repository"] = json!("example/other");
+        assert_eq!(
+            agent_update(&settings, &fixture.id, TOKEN, None, None),
+            invalid
+        );
+    }
+
+    #[test]
+    fn an_unclaimed_lease_has_no_credential() {
+        let fixture = Fixture::new(|_| {});
+        assert_eq!(
+            fixture.update(TOKEN, None, None),
+            Err("Invalid lease credential".into())
+        );
+    }
+
+    #[test]
+    fn an_ended_or_expired_lease_takes_no_updates() {
+        let ended = Fixture::new(|lease| {
+            lease.state = LeaseState::Ended;
+            lease.token_hash = Some(hash(TOKEN));
+        });
+        let ended_error = ended.update(TOKEN, None, None);
+        let expired = Fixture::new(|lease| {
+            lease.state = LeaseState::Claimed;
+            lease.token_hash = Some(hash(TOKEN));
+            lease.expires_at = now() - 1;
+        });
+        let expired_error = expired.update(TOKEN, None, None);
+        assert_eq!(ended_error, Err("Lease has ended".into()));
+        assert_eq!(expired_error, Err("Lease has ended".into()));
+    }
+
+    #[test]
+    fn the_runner_reports_its_ssh_endpoint() {
+        let fixture = Fixture::claimed();
+        let reported = endpoint(2222, HOST_KEY, Some("runner"));
+        assert_eq!(fixture.update(TOKEN, Some(reported), None), Ok(None));
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Ready);
+        let stored = lease.endpoint.unwrap();
+        assert_eq!(stored.port, 2222);
+        assert_eq!(stored.host_key, HOST_KEY);
+        assert_eq!(stored.login_user(), "runner");
+
+        // A runner that reports again stays ready.
+        let again = endpoint(2223, HOST_KEY, None);
+        assert_eq!(fixture.update(TOKEN, Some(again), None), Ok(None));
+        assert!(fixture.lease().state == LeaseState::Ready);
+    }
+
+    #[test]
+    fn an_invalid_endpoint_is_refused_and_changes_nothing() {
+        let fixture = Fixture::claimed();
+        let rsa = "ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
+        for bad in [
+            endpoint(80, HOST_KEY, None),
+            endpoint(2222, rsa, None),
+            endpoint(2222, "not a key", None),
+            endpoint(2222, HOST_KEY, Some("Root")),
+            endpoint(2222, HOST_KEY, Some("")),
+        ] {
+            assert_eq!(
+                fixture.update(TOKEN, Some(bad), None),
+                Err("Invalid SSH endpoint".into())
+            );
+        }
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Claimed && lease.endpoint.is_none());
+    }
+
+    #[test]
+    fn a_mesh_setup_request_is_dispatched_once() {
+        let fixture = Fixture::new(|lease| {
+            lease.state = LeaseState::Ready;
+            lease.token_hash = Some(hash(TOKEN));
+            lease.mesh_setup = Some(job("job-1", 5, false));
+        });
+        // Neither overlay is configured for the profile: the runner is told
+        // nothing, and the request is answered as failed (no port).
+        assert_eq!(fixture.update(TOKEN, None, None), Ok(None));
+        let setup = fixture.lease().mesh_setup.unwrap();
+        assert!(setup.dispatched);
+        let result = setup.result.unwrap();
+        assert_eq!((result.id.as_str(), result.port), ("job-1", None));
+        // Polling again does not dispatch it again.
+        assert_eq!(fixture.update(TOKEN, None, None), Ok(None));
+    }
+
+    #[test]
+    fn a_stale_mesh_setup_request_is_not_dispatched() {
+        let fixture = Fixture::new(|lease| {
+            lease.state = LeaseState::Ready;
+            lease.token_hash = Some(hash(TOKEN));
+            lease.mesh_setup = Some(job("job-1", MESH_SETUP_TIMEOUT, false));
+        });
+        assert_eq!(fixture.update(TOKEN, None, None), Ok(None));
+        let setup = fixture.lease().mesh_setup.unwrap();
+        assert!(!setup.dispatched && setup.result.is_none());
+    }
+
+    #[test]
+    fn the_runner_reports_the_mesh_setup_result_once() {
+        let fixture = Fixture::new(|lease| {
+            lease.state = LeaseState::Ready;
+            lease.token_hash = Some(hash(TOKEN));
+            lease.mesh_setup = Some(job("job-1", 5, true));
+        });
+        let result = |id: &str, port| {
+            Some(MeshResult {
+                id: id.into(),
+                port,
+            })
+        };
+        // Another request's result is not this one's.
+        assert_eq!(
+            fixture.update(TOKEN, None, result("job-2", Some(1))),
+            Ok(None)
+        );
+        assert!(fixture.lease().mesh_setup.unwrap().result.is_none());
+        assert_eq!(
+            fixture.update(TOKEN, None, result("job-1", Some(4000))),
+            Ok(None)
+        );
+        assert_eq!(
+            fixture.update(TOKEN, None, result("job-1", Some(5000))),
+            Ok(None)
+        );
+        let stored = fixture.lease().mesh_setup.unwrap().result.unwrap();
+        assert_eq!(stored.port, Some(4000));
+    }
+
+    // claim
+
+    fn claim_request(capabilities: &[String]) -> ClaimRequest<'_> {
+        ClaimRequest {
+            run_id: 42,
+            job_id: Some(7),
+            repository: "example/project",
+            profile: "linux-x64",
+            architecture: "x86_64",
+            capabilities,
+            disk: Some(Disk { total_bytes: 100 }),
+        }
+    }
+
+    #[test]
+    fn a_claim_records_the_job_and_its_capabilities() {
+        let fixture = Fixture::new(|_| {});
+        let capabilities = ["kvm".to_owned(), "mesh-setup-v1".to_owned()];
+        let assignment =
+            claim_lease(&fixture.dir(), &claim_request(&capabilities), |_| Ok(None)).unwrap();
+        let token = assignment["token"].as_str().unwrap().to_owned();
+        assert_eq!(token.len(), 64);
+        assert_eq!(assignment["public_key"], "key");
+        assert!(assignment["mesh"].is_null());
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Claimed);
+        assert_eq!(lease.job_id, Some(7));
+        assert!(lease.kvm && lease.mesh_setup_supported);
+        assert_eq!(lease.disk.map(|disk| disk.total_bytes), Some(100));
+        // Only the hash is stored, and it is the one the agent proves.
+        assert_eq!(lease.token_hash, Some(hash(&token)));
+        assert_eq!(
+            fixture.update(&token, Some(endpoint(2222, HOST_KEY, None)), None),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn an_empty_disk_report_is_not_recorded() {
+        let fixture = Fixture::new(|_| {});
+        let mut request = claim_request(&[]);
+        request.disk = Some(Disk { total_bytes: 0 });
+        claim_lease(&fixture.dir(), &request, |_| Ok(None)).unwrap();
+        assert!(fixture.lease().disk.is_none());
+    }
+
+    #[test]
+    fn only_the_leased_job_can_claim() {
+        let fixture = Fixture::new(|_| {});
+        let capabilities = [];
+        type Change = fn(&mut ClaimRequest<'_>);
+        let mutations: [(&str, Change); 5] = [
+            ("another run", |r| r.run_id = 43),
+            ("another project", |r| r.repository = "example/other"),
+            ("another profile", |r| r.profile = "linux-arm64"),
+            ("another architecture", |r| r.architecture = "aarch64"),
+            ("a profile without an architecture", |r| {
+                r.profile = "unknown"
+            }),
+        ];
+        for (what, mutate) in mutations {
+            let mut request = claim_request(&capabilities);
+            mutate(&mut request);
+            let result = claim_lease(&fixture.dir(), &request, |_| panic!("minted for {what}"));
+            assert_eq!(
+                result,
+                Err("Pipeline job cannot claim the lease".into()),
+                "{what}"
+            );
+        }
+        assert!(fixture.lease().state == LeaseState::Queued);
+
+        // Nor a lease that ran out, or that is claimed already.
+        let expired = Fixture::new(|lease| lease.expires_at = now() - 1);
+        assert!(claim_lease(&expired.dir(), &claim_request(&[]), |_| Ok(None)).is_err());
+        assert!(expired.lease().state == LeaseState::Queued);
+        claim_lease(&fixture.dir(), &claim_request(&[]), |_| Ok(None)).unwrap();
+        assert!(claim_lease(&fixture.dir(), &claim_request(&[]), |_| Ok(None)).is_err());
+    }
+
+    #[test]
+    fn a_claim_whose_lease_ran_out_while_minting_goes_back_to_queued() {
+        let fixture = Fixture::new(|_| {});
+        let result = claim_lease(&fixture.dir(), &claim_request(&[]), |_| {
+            let mut lease = fixture.lease();
+            lease.expires_at = now() - 1;
+            write_lease(&fixture.dir(), &lease).unwrap();
+            Ok(Some(json!({"hostname": "x"})))
+        });
+        assert_eq!(result, Err("Lease has ended".into()));
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Queued && lease.token_hash.is_none());
+    }
+
+    // reconcile
+
+    #[derive(Default)]
+    struct FakeRuns {
+        /// The run's status; `None` makes the provider fail.
+        status: RefCell<Option<(String, Option<String>)>>,
+        dispatched: RefCell<Option<Result<u64, String>>>,
+        cancel_fails: Cell<bool>,
+        cancelled: RefCell<Vec<u64>>,
+        status_calls: Cell<u32>,
+        /// A lease directory whose lock must be free during provider calls.
+        unlocked: RefCell<Option<PathBuf>>,
+    }
+
+    impl FakeRuns {
+        fn with_status(status: &str, conclusion: Option<&str>) -> Self {
+            let runs = Self::default();
+            *runs.status.borrow_mut() = Some((status.into(), conclusion.map(str::to_owned)));
+            runs
+        }
+
+        fn assert_unlocked(&self) {
+            let Some(dir) = self.unlocked.borrow().clone() else {
+                return;
+            };
+            let guard = File::open(dir.join("lock")).unwrap();
+            // Another test's fork can briefly share the descriptor.
+            for _ in 0..100 {
+                // SAFETY: non-blocking flock on a live descriptor.
+                if unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("lease lock held during a provider call");
+        }
+    }
+
+    impl Runs for FakeRuns {
+        fn dispatch(&self, _: &str, _: &str) -> Result<u64, String> {
+            self.dispatched.borrow().clone().unwrap_or(Ok(77))
+        }
+
+        fn status(&self, _: u64) -> Result<RunStatus, String> {
+            self.assert_unlocked();
+            self.status_calls.set(self.status_calls.get() + 1);
+            match &*self.status.borrow() {
+                Some((status, conclusion)) => Ok(RunStatus {
+                    status: status.clone(),
+                    conclusion: conclusion.clone(),
+                }),
+                None => Err("provider down".into()),
+            }
+        }
+
+        fn job_id(&self, _: u64) -> Option<u64> {
+            None
+        }
+
+        fn cancel(&self, id: u64) -> Result<(), String> {
+            self.assert_unlocked();
+            self.cancelled.borrow_mut().push(id);
+            if self.cancel_fails.get() {
+                Err("cancel refused".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// Reconcile the fixture's lease the way `status` and `down` do.
+    fn reconcile_lease(fixture: &Fixture, runs: &FakeRuns, cancel: bool) -> Result<(), String> {
+        *runs.unlocked.borrow_mut() = Some(fixture.dir());
+        let guard = File::open(fixture.dir().join("lock")).unwrap();
+        lock(&guard)?;
+        let mut lease = fixture.lease();
+        reconcile(&fixture.dir(), &mut lease, runs, cancel, guard)
+    }
+
+    #[test]
+    fn reconcile_records_the_run_without_holding_the_lock() {
+        let fixture = Fixture::new(|_| {});
+        let runs = FakeRuns::with_status("in_progress", None);
+        reconcile_lease(&fixture, &runs, false).unwrap();
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Queued);
+        let workflow = lease.workflow.unwrap();
+        assert_eq!(workflow.status, "in_progress");
+        assert!(runs.cancelled.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_completed_run_ends_the_lease() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Ready);
+        let runs = FakeRuns::with_status("completed", Some("success"));
+        reconcile_lease(&fixture, &runs, false).unwrap();
+        let lease = fixture.lease();
+        assert!(lease.state == LeaseState::Ended);
+        assert_eq!(
+            lease.workflow.unwrap().conclusion.as_deref(),
+            Some("success")
+        );
+        assert!(runs.cancelled.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_ended_lease_is_not_asked_about_again() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Ended);
+        let runs = FakeRuns::with_status("in_progress", None);
+        reconcile_lease(&fixture, &runs, true).unwrap();
+        assert_eq!(runs.status_calls.get(), 0);
+        assert!(runs.cancelled.borrow().is_empty());
+    }
+
+    #[test]
+    fn down_cancels_the_run() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Ready);
+        let runs = FakeRuns::with_status("in_progress", None);
+        reconcile_lease(&fixture, &runs, true).unwrap();
+        assert_eq!(*runs.cancelled.borrow(), [42]);
+        assert!(fixture.lease().state == LeaseState::Cancelling);
+    }
+
+    #[test]
+    fn an_expired_lease_is_cancelled() {
+        let fixture = Fixture::new(|lease| {
+            lease.state = LeaseState::Ready;
+            lease.expires_at = now() - 1;
+        });
+        let runs = FakeRuns::with_status("in_progress", None);
+        reconcile_lease(&fixture, &runs, false).unwrap();
+        assert_eq!(*runs.cancelled.borrow(), [42]);
+        assert!(fixture.lease().state == LeaseState::Cancelling);
+    }
+
+    #[test]
+    fn a_cancelling_lease_retries_the_cancel() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Cancelling);
+        let runs = FakeRuns::with_status("in_progress", None);
+        reconcile_lease(&fixture, &runs, false).unwrap();
+        assert_eq!(*runs.cancelled.borrow(), [42]);
+    }
+
+    #[test]
+    fn a_failed_cancel_leaves_the_lease_cancelling() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Ready);
+        let runs = FakeRuns::with_status("in_progress", None);
+        runs.cancel_fails.set(true);
+        assert_eq!(
+            reconcile_lease(&fixture, &runs, true),
+            Err("cancel refused".into())
+        );
+        assert!(fixture.lease().state == LeaseState::Cancelling);
+    }
+
+    #[test]
+    fn a_provider_outage_changes_nothing_but_does_not_stop_a_cancel() {
+        let fixture = Fixture::new(|lease| lease.state = LeaseState::Ready);
+        let down = FakeRuns::default();
+        assert_eq!(
+            reconcile_lease(&fixture, &down, false),
+            Err("provider down".into())
+        );
+        assert!(fixture.lease().state == LeaseState::Ready);
+        assert!(down.cancelled.borrow().is_empty());
+
+        reconcile_lease(&fixture, &down, true).unwrap();
+        assert_eq!(*down.cancelled.borrow(), [42]);
+        assert!(fixture.lease().state == LeaseState::Cancelling);
+    }
+
+    #[test]
+    fn a_lease_without_a_run_cannot_be_reconciled() {
+        let fixture = Fixture::new(|lease| lease.run_id = None);
+        let runs = FakeRuns::with_status("in_progress", None);
+        assert_eq!(
+            reconcile_lease(&fixture, &runs, false),
+            Err("Pipeline run ID is unknown".into())
+        );
+    }
+
+    // create
+
+    #[test]
+    fn create_queues_a_dispatched_lease() {
+        let fixture = Fixture::new(|_| {});
+        let root = fixture.root.join("new");
+        let mut lease = queued_lease();
+        lease.id = "1".repeat(32);
+        lease.state = LeaseState::Dispatching;
+        lease.run_id = None;
+        let row = create(&root, &FakeRuns::default(), lease).unwrap();
+        assert_eq!(row["run_id"], 77);
+        assert_eq!(row["state"], "queued");
+        let stored = read_lease(&root.join("1".repeat(32))).unwrap();
+        assert!(stored.state == LeaseState::Queued && stored.run_id == Some(77));
+        let alias = stored.worker_suffix.unwrap();
+        assert!(fs::read_link(root.join("names").join(alias)).is_ok());
+    }
+
+    #[test]
+    fn a_dispatch_that_may_have_gone_through_is_not_retried() {
+        let fixture = Fixture::new(|_| {});
+        let root = fixture.root.join("new");
+        let mut lease = queued_lease();
+        lease.id = "1".repeat(32);
+        lease.state = LeaseState::Dispatching;
+        lease.run_id = None;
+        let runs = FakeRuns::default();
+        *runs.dispatched.borrow_mut() = Some(Err("timeout".into()));
+        let error = create(&root, &runs, lease).unwrap_err();
+        assert!(error.contains("timeout"), "{error}");
+        let stored = read_lease(&root.join("1".repeat(32))).unwrap();
+        assert!(stored.state == LeaseState::DispatchUnknown && stored.run_id.is_none());
     }
 }
 
