@@ -326,9 +326,50 @@ pub(super) fn routes(settings: &Value, name: &str) -> Result<Routes, String> {
     }
 }
 
+type Peers = Result<Vec<Value>, String>;
+type Devices = Result<std::collections::HashMap<String, Value>, String>;
+
+/// How long the NetBird peer list and the Tailscale device list are reused:
+/// one reconcile or reap pass looks up many workers, and every lookup used
+/// to fetch both lists (and a Tailscale OAuth token) again.
+const OVERLAY_TTL: Duration = Duration::from_secs(3);
+
+static OVERLAYS: std::sync::Mutex<Option<(String, std::time::Instant, Peers, Devices)>> =
+    std::sync::Mutex::new(None);
+
+fn overlay_snapshot(settings: &Value) -> (Peers, Devices) {
+    let key = settings.to_string();
+    if let Some((cached, at, peers, devices)) = OVERLAYS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && *cached == key
+        && at.elapsed() < OVERLAY_TTL
+    {
+        return (peers.clone(), devices.clone());
+    }
+    // Fetched without holding the lock: both are network calls.
+    let peers = super::netbird::NetBird::from_settings(settings).peers();
+    let devices = if settings["tailscale"].is_object() {
+        super::tailscale::Tailscale::from_settings(&settings["tailscale"])
+            .and_then(|mut client| client.devices())
+    } else {
+        Ok(Default::default())
+    };
+    *OVERLAYS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((
+        key,
+        std::time::Instant::now(),
+        peers.clone(),
+        devices.clone(),
+    ));
+    (peers, devices)
+}
+
 /// The routes to a worker, and why NetBird could not be asked.
 fn lookup(settings: &Value, name: &str) -> (Routes, Option<String>) {
-    let peers = super::netbird::NetBird::from_settings(settings).peers();
+    let (peers, devices) = overlay_snapshot(settings);
     let primary: Option<IpAddr> = peers
         .as_ref()
         .ok()
@@ -336,24 +377,20 @@ fn lookup(settings: &Value, name: &str) -> (Routes, Option<String>) {
         .and_then(|peer| peer["ip"].as_str())
         .and_then(|ip| ip.parse().ok());
     let mut secondary = None;
-    if settings["tailscale"].is_object() {
-        match super::tailscale::Tailscale::from_settings(&settings["tailscale"])
-            .and_then(|mut client| client.devices())
-        {
-            Ok(devices) => {
-                secondary = devices
-                    .get(name)
-                    .and_then(|device| device["addresses"].as_array())
-                    .and_then(|addresses| {
-                        addresses
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .find_map(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
-                    })
-                    .map(std::net::IpAddr::V4);
-            }
-            Err(error) => eprintln!("Tailscale device lookup for {name}: {error}"),
+    match devices {
+        Ok(devices) => {
+            secondary = devices
+                .get(name)
+                .and_then(|device| device["addresses"].as_array())
+                .and_then(|addresses| {
+                    addresses
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .find_map(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                })
+                .map(std::net::IpAddr::V4);
         }
+        Err(error) => eprintln!("Tailscale device lookup for {name}: {error}"),
     }
     let fixed = if fixed_addresses(settings) {
         super::openstack::OpenStack::from_settings(settings)
