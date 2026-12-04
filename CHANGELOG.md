@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- After losing contact while creating a worker (a proxy timeout or a dropped connection), the web console says the worker may still appear and refreshes the list instead of offering a retry that would create a second one.
+
 - The NixOS module runs `rworker-github-token` as the rworker service account in a sandbox instead of as root.
 
 - The MCP server refuses worker names, job names and paths that start with `-`, so a model cannot turn a name like `--all` into a CLI option.

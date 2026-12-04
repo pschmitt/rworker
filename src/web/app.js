@@ -153,14 +153,18 @@ async function request(path, data) {
     redirect: "manual",
   });
   if (response.type === "opaqueredirect") {
-    throw new Error("Your Authelia session expired. Reload to sign in again.");
+    throw new Error("Your sign-in session expired. Reload to sign in again.");
   }
   if (response.status === 401) {
     if (state.token === access) lock();
     throw new Error("Enter the console access token.");
   }
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || "The controller did not respond.");
+  if (!response.ok) {
+    const failure = new Error(payload.error || "The controller did not respond.");
+    failure.status = response.status;
+    throw failure;
+  }
   if (path === "workers") state.inventoryStale = Boolean(payload.stale);
   return payload.data;
 }
@@ -2964,6 +2968,18 @@ async function createWorker(action) {
   } catch (error) {
     clearInterval(timer);
     progress.close();
+    // A proxy timeout or a dropped connection says nothing about the
+    // controller, which keeps creating the worker: retrying would make a
+    // second one.
+    if (error.status === undefined || error.status === 502 || error.status === 504) {
+      toast("Lost contact while creating the worker.", {
+        tone: "error",
+        detail: "It may still be created. Check the workers before trying again.",
+        actions: [{ label: "Workers", run: () => { location.hash = "workers"; refresh(true); } }],
+      });
+      refresh(true);
+      return;
+    }
     toast("Could not create the worker.", { tone: "error", detail: error.message, actions: [{ label: "Try again", run: () => form("create", null, action) }] });
   }
 }
