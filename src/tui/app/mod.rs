@@ -834,23 +834,7 @@ fn s(words: &[&str]) -> Vec<String> {
 /// Put TEXT on the clipboard of the terminal (OSC 52).
 fn copy(text: &str) {
     use std::io::Write;
-    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut enc = String::new();
-    for chunk in text.as_bytes().chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                enc.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                enc.push('=');
-            }
-        }
-    }
+    let enc = crate::cmd::simple::base64(text.as_bytes());
     let mut out = std::io::stdout();
     let _ = write!(out, "\x1b]52;c;{enc}\x07");
     let _ = out.flush();
