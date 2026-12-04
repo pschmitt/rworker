@@ -53,6 +53,8 @@ let
     pkgs.openssl
     pkgs.openstackclient
   ];
+  # Secrets must stay out of the world-readable Nix store.
+  notInStore = path: !lib.hasPrefix builtins.storeDir path;
   command = args: utils.escapeSystemdExecArgs ([ (lib.getExe cfg.package) ] ++ args);
   builderSocket = "/run/rworker-builder.sock";
   builderAccount = "rworker-builder";
@@ -541,6 +543,32 @@ in
         }
       ];
     }
+    (lib.mkIf cfg.enable {
+      assertions =
+        let
+          secretPaths = {
+            inherit (cfg) settingsFile;
+            "autoscaler.settingsFile" = lib.optionalString cfg.autoscaler.enable cfg.autoscaler.settingsFile;
+            "web.tokenFile" = lib.optionalString cfg.web.enable cfg.web.tokenFile;
+            "web.identityFile" = lib.optionalString (cfg.web.identityFile != null) cfg.web.identityFile;
+            "logCache.identityFile" = lib.optionalString (
+              cfg.logCache.identityFile != null
+            ) cfg.logCache.identityFile;
+            "api.https.certificateKeyFile" = lib.optionalString (
+              cfg.api.https != null
+            ) cfg.api.https.certificateKeyFile;
+            "builderClient.identityFile" =
+              lib.optionalString cfg.builderClient.enable cfg.builderClient.identityFile;
+          }
+          // lib.mapAttrs' (
+            name: autoscaler: lib.nameValuePair "autoscalers.${name}.settingsFile" autoscaler.settingsFile
+          ) cfg.autoscalers;
+        in
+        lib.mapAttrsToList (name: path: {
+          assertion = notInStore path;
+          message = "services.rworker.${name} must not be in the Nix store: it is world-readable. Use a runtime secret path.";
+        }) secretPaths;
+    })
     (lib.mkIf cfg.web.enable {
       assertions = [
         {

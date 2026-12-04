@@ -9,8 +9,8 @@ let
     privateKeyFile = "/run/secrets/github-app-key";
     repository = "owner/project";
   };
-  evaluate =
-    app:
+  evaluateWith =
+    extra: app:
     nixpkgs.lib.nixosSystem {
       inherit system;
       modules = [
@@ -74,14 +74,21 @@ let
             };
           };
         }
+        extra
       ];
     };
+  evaluate = evaluateWith { };
   evaluated = evaluate defaultApp;
   inherit (evaluated) config pkgs;
   failedAssertions =
     app:
     builtins.filter (nixpkgs.lib.hasInfix "githubActions.app") (
       map (a: a.message) (builtins.filter (a: !a.assertion) (evaluate app).config.assertions)
+    );
+  storeFailures =
+    extra:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion) (evaluateWith extra defaultApp).config.assertions
     );
   inherit (config.systemd) sockets services timers;
 in
@@ -141,6 +148,12 @@ assert pkgs.lib.hasInfix "owner/project" (
 assert failedAssertions defaultApp == [ ];
 assert builtins.length (failedAssertions (defaultApp // { idFile = "/nix/store/x-id"; })) == 1;
 assert builtins.length (failedAssertions (defaultApp // { repository = null; })) == 1;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (storeFailures {
+      services.rworker.settingsFile = nixpkgs.lib.mkForce "/nix/store/x-settings.json";
+    })
+  ) == 1;
 assert config.services.nginx.virtualHosts."runner.example.com".forceSSL;
 assert pkgs.lib.hasInfix "PermitListen 127.0.0.1:*" config.services.openssh.extraConfig;
 assert config.nix.distributedBuilds;

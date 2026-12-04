@@ -86,6 +86,7 @@
 - Flags that need a value (`--topic`, `--agent-id` on `up`, `exec` and `claim`) now say so and exit 2 instead of exiting 1 silently; `down --force NAME` takes the name in either order.
 
 - `prune NAME` no longer deletes another owner's worker: it is refused like `down`; only `prune --all` overrides ownership.
+- The NixOS module refuses secret paths (`settingsFile`, `web.tokenFile`, `web.identityFile`, `logCache.identityFile`, `api.https.certificateKeyFile`, `builderClient.identityFile` and the autoscaler settings files) that point into the world-readable Nix store.
 
 - The web console shows archived job logs again: a per-worker log stream with no live log falls back to the archive instead of waiting forever.
 
