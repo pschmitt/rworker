@@ -283,6 +283,28 @@ impl PoolFiles {
         })
     }
 
+    fn lock(&self) -> Result<File, String> {
+        use std::os::fd::AsRawFd;
+        let path = self.state.with_file_name("autoscale.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|error| format!("Open {}: {error}", path.display()))?;
+        // SAFETY: flock borrows a live descriptor; closing it releases the lock.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            Ok(file)
+        } else {
+            Err(format!(
+                "Another autoscaler holds {}: {}",
+                path.display(),
+                io::Error::last_os_error()
+            ))
+        }
+    }
+
     pub fn load(&self) -> Result<Workers, String> {
         match File::open(&self.state) {
             Ok(file) => {
@@ -412,6 +434,9 @@ use serde_json::json;
 pub(super) fn run(cfg: &Value, once: bool) -> Result<(), String> {
     let seconds = count(cfg, "pollSeconds")?;
     let files = PoolFiles::from_settings(cfg)?;
+    // Two autoscalers of one pool would race on state.json and double-create
+    // workers; the lock is held for the life of this process.
+    let _lock = files.lock()?;
     let mut pool = Pool {
         workers: files.load()?,
         files,

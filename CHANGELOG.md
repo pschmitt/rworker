@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The control socket runs only client actions: `autoscale`, the reapers and the inventory and agent API daemons are refused. An autoscaler takes a lock in its state directory, so a second one for the same pool fails instead of racing the first.
+
 - `sync` includes nested directories named `target`, while still excluding the root Rust build directory.
 
 - `logs WORKER [JOB] -f` (and the TUI's log views) print the worker's lifecycle events like `logs -f` does, and end once the worker is deleted. `events` takes `--worker` and `--job`.

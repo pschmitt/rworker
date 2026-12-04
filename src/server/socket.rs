@@ -64,6 +64,38 @@ fn exchange(path: &str, args: &[String]) -> io::Result<i32> {
     }
 }
 
+/// Whether a socket client may run this command. Daemons and maintenance
+/// passes (`autoscale`, the reapers, the inventory and agent APIs) run from
+/// their own units and are never started through the socket.
+fn client_action(args: &[String]) -> bool {
+    match args {
+        [action, rest @ ..] if action == "ls" => rest.is_empty() || rest == ["--fresh"],
+        [action, ..] => {
+            matches!(
+                action.as_str(),
+                "profiles"
+                    | "up"
+                    | "down"
+                    | "extend"
+                    | "topic"
+                    | "claim"
+                    | "niks3-token"
+                    | "lifecycle-events"
+                    | "__builder-history"
+                    | "__builder-logs"
+                    | "__builder-preview"
+            ) || action.split_once('-').is_some_and(|(forge, command)| {
+                matches!(forge, "github" | "gitlab")
+                    && matches!(
+                        command,
+                        "up" | "status" | "down" | "mesh-setup" | "mesh-status"
+                    )
+            })
+        }
+        [] => false,
+    }
+}
+
 /// Serve one connection, with stdin and stdout attached to the accepted socket.
 pub(crate) fn serve(config: &str) -> R {
     match serve_connection(config) {
@@ -93,12 +125,7 @@ fn serve_connection(config: &str) -> io::Result<()> {
         ));
     }
     let args: Vec<String> = serde_json::from_slice(&request)?;
-    if args.first().is_some_and(|action| {
-        matches!(
-            action.as_str(),
-            "refresh-inventory" | "inventory-api" | "github-agent-api"
-        )
-    }) {
+    if !client_action(&args) {
         io::stdout()
             .lock()
             .write_all(b"eInvalid control command\nx2\n")?;
@@ -214,4 +241,45 @@ fn serve_connection(config: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
     writeln!(out, "x{code}")?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_action;
+
+    fn allowed(args: &[&str]) -> bool {
+        client_action(&args.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn socket_clients_cannot_start_daemons_or_reapers() {
+        for args in [
+            &["autoscale"][..],
+            &["autoscale", "--once"],
+            &["reap"],
+            &["reap", "--dry-run"],
+            &["github-reap"],
+            &["gitlab-reap"],
+            &["refresh-inventory"],
+            &["inventory-api", "/run/x"],
+            &["github-agent-api", "/run/x"],
+            &["ls", "--json"],
+            &[],
+        ] {
+            assert!(!allowed(args), "{args:?}");
+        }
+        for args in [
+            &["ls"][..],
+            &["ls", "--fresh"],
+            &["up", "--ttl", "1h"],
+            &["down", "w", "--force"],
+            &["profiles"],
+            &["lifecycle-events", "--watch", "0"],
+            &["__builder-logs", "x"],
+            &["github-up"],
+            &["gitlab-mesh-status", "x"],
+        ] {
+            assert!(allowed(args), "{args:?}");
+        }
+    }
 }
