@@ -289,7 +289,12 @@ pub fn cmd_prune(ctx: &Ctx, args: &[String]) -> R {
     let mut failed = false;
     let mut results = Vec::new();
     for (name, owner) in &targets {
-        let remote = ["down", name, "--owner", &me, "--force"];
+        // Only `prune --all` may delete other owners' workers; a named
+        // worker of someone else is refused by the controller, as for `down`.
+        let mut remote = vec!["down", name.as_str(), "--owner", me.as_str()];
+        if all && names.is_empty() {
+            remote.push("--force");
+        }
         if state::remote_quiet(ctx, &remote).is_ok_and(|c| c == 0) {
             state::forget(ctx, name);
             results.push(entry(name, owner, true));
