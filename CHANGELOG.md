@@ -3,6 +3,8 @@
 ## 0.1.0 (unreleased)
 
 - The client no longer has a built-in control host: set `RWORKER_HOST` (or `programs.rworker.controlHost`). Without it, commands that need the control host fail and name the missing variable. On the controller, `services.rworker.controlHost` (default: its host name) sets it for the commands the controller runs itself.
+- The autoscaler rewrites its state, known_hosts and machines files only when their content changes, instead of on every poll.
+
 - A server with unreadable metadata is skipped (and logged) in the inventory instead of making the whole worker list fail.
 
 - The controller bounds its `openstack` calls (120 s) and the nixbot demand query (connect, statement and total timeouts), so a hung provider or database can no longer stall it.

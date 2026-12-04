@@ -406,6 +406,13 @@ impl PoolFiles {
 }
 
 fn replace(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // publish() runs on every poll: leave an unchanged file alone.
+    if fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o777 == mode)
+        && fs::read(path).is_ok_and(|old| old == bytes)
+    {
+        return Ok(());
+    }
     let id = super::niks3::token_id()?;
     let temporary = path.with_extension(format!("{id}.tmp"));
     let mut file = OpenOptions::new()
@@ -1077,6 +1084,26 @@ pub(super) fn user_data(cfg: &Value) -> Result<serde_json::Map<String, Value>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_leaves_an_unchanged_file_alone() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("rworker-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("state.json");
+        let result = (|| {
+            replace(&path, b"one", 0o600)?;
+            let inode = fs::metadata(&path)?.ino();
+            replace(&path, b"one", 0o600)?;
+            assert_eq!(fs::metadata(&path)?.ino(), inode);
+            replace(&path, b"two", 0o600)?;
+            assert_eq!(fs::read(&path)?, b"two");
+            assert_ne!(fs::metadata(&path)?.ino(), inode);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
 
     #[test]
     fn a_failed_or_timed_out_probe_is_unreachable_not_busy() {
