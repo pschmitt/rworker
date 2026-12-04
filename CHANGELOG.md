@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The web console no longer reads its access token file on every request: the token is cached and re-read when the file changes or after five seconds, so a rotation takes effect quickly.
+
 - If the controller cannot read its CI leases, the worker list keeps showing the last known lease rows (marked `stale`) instead of failing; the error is logged.
 
 - A runner claim no longer blocks heartbeats and status requests for its CI lease while the controller creates the mesh keys; a claim that dies midway frees the lease again after 90 seconds.

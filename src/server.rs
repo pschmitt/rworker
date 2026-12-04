@@ -22,6 +22,8 @@ mod reaper;
 mod selection;
 pub(crate) mod socket;
 mod tailscale;
+#[cfg(feature = "web")]
+mod token_file;
 mod up;
 #[cfg(feature = "web")]
 mod web;

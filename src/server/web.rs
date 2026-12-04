@@ -406,7 +406,7 @@ fn bearer_authorized(headers: &HeaderMap) -> Result<(), Failure> {
             "Console access is unavailable.",
         ));
     };
-    let expected = std::fs::read_to_string(path).map_err(|_| {
+    let expected = super::token_file::read(path.as_ref()).map_err(|_| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             "Console access is unavailable.",
