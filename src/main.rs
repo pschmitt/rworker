@@ -154,7 +154,7 @@ fn resolve_worker(ctx: &Ctx, frag: &str) -> R<String> {
 /// argument positions that are worker names, so topic and command texts
 /// are left alone. Options that take a value are skipped with it.
 fn resolve_args(ctx: &Ctx, action: &str, args: &[String]) -> R<Vec<String>> {
-    let mut out = args.to_vec();
+    let out = args.to_vec();
     const WORKER_ACTIONS: &[&str] = &[
         "start",
         "jobs",
@@ -184,8 +184,24 @@ fn resolve_args(ctx: &Ctx, action: &str, args: &[String]) -> R<Vec<String>> {
     let value_flags: Vec<_> = help::flags(action)
         .filter_map(|(flag, takes_value)| takes_value.then_some(flag))
         .collect();
+    rewrite_worker_args(action, &value_flags, out, &mut |frag| {
+        resolve_worker(ctx, frag)
+    })
+}
+
+/// The loop of `resolve_args`, with the lookup of a name passed in so tests
+/// need no control host.
+fn rewrite_worker_args(
+    action: &str,
+    value_flags: &[&str],
+    mut out: Vec<String>,
+    resolve: &mut dyn FnMut(&str) -> R<String>,
+) -> R<Vec<String>> {
     let mut skip_next = false;
     let mut pos = 0;
+    // `setup nix SUB NAME` has the worker one position later than
+    // `setup TOPIC NAME`.
+    let (mut setup_topic, mut setup_name_pos) = (String::new(), 1);
     #[allow(clippy::needless_range_loop)] // out[i] is rewritten in place
     for i in 0..out.len() {
         let arg = out[i].clone();
@@ -211,6 +227,15 @@ fn resolve_args(ctx: &Ctx, action: &str, args: &[String]) -> R<Vec<String>> {
         if arg.starts_with('-') {
             continue;
         }
+        // `logs topic:TEXT NAME` (also `agent:` and `agent-id:`) is a filter,
+        // not the worker.
+        if action == "logs"
+            && arg
+                .split_once(':')
+                .is_some_and(|(key, _)| matches!(key, "topic" | "agent" | "agent-id"))
+        {
+            continue;
+        }
         match action {
             "cp" => {
                 if cmd::files::is_remote_spec(&arg) {
@@ -219,15 +244,22 @@ fn resolve_args(ctx: &Ctx, action: &str, args: &[String]) -> R<Vec<String>> {
                         Some((u, n)) => (format!("{u}@"), n.to_string()),
                         None => (String::new(), target.to_string()),
                     };
-                    let full = resolve_worker(ctx, &name)?;
+                    let full = resolve(&name)?;
                     out[i] = format!("{user}{full}:{path}");
                 }
             }
-            "prune" => out[i] = resolve_worker(ctx, &arg)?,
+            "prune" => out[i] = resolve(&arg)?,
             // `setup TOPIC NAME`: the topic comes first, the worker second.
             "setup" => {
-                if pos == 1 {
-                    out[i] = resolve_worker(ctx, &arg)?;
+                if pos == 0 {
+                    setup_topic.clone_from(&arg);
+                } else if pos == 1
+                    && setup_topic == "nix"
+                    && matches!(arg.as_str(), "cache" | "auth" | "builder" | "upload-blob")
+                {
+                    setup_name_pos = 2;
+                } else if pos == setup_name_pos {
+                    out[i] = resolve(&arg)?;
                 }
                 pos += 1;
             }
@@ -237,7 +269,7 @@ fn resolve_args(ctx: &Ctx, action: &str, args: &[String]) -> R<Vec<String>> {
                         Some((u, n)) if action == "ssh" => (format!("{u}@"), n.to_string()),
                         _ => (String::new(), arg.clone()),
                     };
-                    out[i] = format!("{user}{}", resolve_worker(ctx, &name)?);
+                    out[i] = format!("{user}{}", resolve(&name)?);
                 }
                 pos += 1;
                 if matches!(action, "ssh" | "topic" | "claim") {
@@ -635,6 +667,48 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rewrite(action: &str, args: &[&str]) -> Vec<String> {
+        let value_flags: Vec<_> = help::flags(action)
+            .filter_map(|(flag, takes_value)| takes_value.then_some(flag))
+            .collect();
+        let args = args.iter().map(ToString::to_string).collect();
+        rewrite_worker_args(action, &value_flags, args, &mut |frag| {
+            Ok(format!("full-{frag}"))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn worker_position_in_arguments() {
+        assert_eq!(rewrite("down", &["w1", "--force"]), ["full-w1", "--force"]);
+        assert_eq!(
+            rewrite("setup", &["niks3-token", "w1"]),
+            ["niks3-token", "full-w1"]
+        );
+        assert_eq!(
+            rewrite("setup", &["nix", "w1", "--dry-run"]),
+            ["nix", "full-w1", "--dry-run"]
+        );
+        for sub in ["cache", "auth", "builder", "upload-blob"] {
+            assert_eq!(
+                rewrite("setup", &["nix", sub, "w1", "file"]),
+                ["nix", sub, "full-w1", "file"],
+                "setup nix {sub}"
+            );
+        }
+        assert_eq!(
+            rewrite("logs", &["topic:nixpp", "w1"]),
+            ["topic:nixpp", "full-w1"]
+        );
+        assert_eq!(
+            rewrite("logs", &["agent-id:a:b", "w1", "job"]),
+            ["agent-id:a:b", "full-w1", "job"]
+        );
+        assert_eq!(rewrite("ssh", &["me@w1", "ls"]), ["me@full-w1", "ls"]);
+        assert_eq!(rewrite("prune", &["w1", "w2"]), ["full-w1", "full-w2"]);
+        assert_eq!(rewrite("cp", &["w1:/a", "./b"]), ["full-w1:/a", "./b"]);
+    }
 
     #[test]
     fn action_prefixes_and_aliases() {
