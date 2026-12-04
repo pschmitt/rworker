@@ -1555,8 +1555,8 @@ function renderLogsView() {
   tools.append(workerSelect, jobSelect, el("span", "spacer"), follow,
     toggle("wrap", "Wrap long lines (W)", state.wrap, () => { state.wrap = !state.wrap; frame.classList.toggle("wrap", state.wrap); }),
     toggle("shield", "Redact secrets", state.redact, () => { state.redact = !state.redact; render(); }),
-    iconButton("copy", "Copy log", () => copy(stripAnsi(state.logText)), "btn sm icon"),
-    iconButton("download", "Download log", () => download(stripAnsi(state.logText), (state.logsWorker || "all-workers") + (state.logsJob ? "-" + state.logsJob : "") + ".log"), "btn sm icon"),
+    iconButton("copy", "Copy shown log (last 256 KB)", () => copy(stripAnsi(state.logText)), "btn sm icon"),
+    iconButton("download", "Download shown log (last 256 KB)", () => download(stripAnsi(state.logText), (state.logsWorker || "all-workers") + (state.logsJob ? "-" + state.logsJob : "") + "-tail.log"), "btn sm icon"),
     fullscreenButton(container));
   const pre = el("pre", null, "Connecting…");
   pre.tabIndex = 0;
@@ -2347,8 +2347,8 @@ function buildLogPane(row) {
   tools.append(
     toggle("Wrap", "wrap", state.wrap, () => { state.wrap = !state.wrap; output.querySelector(".log-frame")?.classList.toggle("wrap", state.wrap); }, "Wrap long lines (W)"),
     toggle("Redact", "shield", state.redact, () => { state.redact = !state.redact; updateDetail(true); }, "Redact secrets"),
-    iconButton("copy", "Copy log", () => copy(stripAnsi(state.logText)), "btn sm icon"),
-    iconButton("download", "Download log", () => download(stripAnsi(state.logText), `${row.name}${state.job ? "-" + state.job : ""}.log`), "btn sm icon"),
+    iconButton("copy", "Copy shown log (last 256 KB)", () => copy(stripAnsi(state.logText)), "btn sm icon"),
+    iconButton("download", "Download shown log (last 256 KB)", () => download(stripAnsi(state.logText), `${row.name}${state.job ? "-" + state.job : ""}-tail.log`), "btn sm icon"),
     fullscreenButton(output));
   const frame = el("div", "log-frame" + (state.wrap ? " wrap" : ""));
   const pre = el("pre", null, "Loading…");
