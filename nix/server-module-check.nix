@@ -17,6 +17,22 @@ let
         serverModule
         {
           system.stateVersion = "25.11";
+          users = {
+            groups = {
+              rworker = { };
+              nixbot = { };
+            };
+            users = {
+              rworker = {
+                isSystemUser = true;
+                group = "rworker";
+              };
+              nixbot = {
+                isSystemUser = true;
+                group = "nixbot";
+              };
+            };
+          };
           security.acme.acceptTerms = true;
           security.acme.defaults.email = "admin@example.com";
           services.rworker = {
@@ -85,7 +101,7 @@ let
     builtins.filter (nixpkgs.lib.hasInfix "githubActions.app") (
       map (a: a.message) (builtins.filter (a: !a.assertion) (evaluate app).config.assertions)
     );
-  storeFailures =
+  failures =
     extra:
     map (a: a.message) (
       builtins.filter (a: !a.assertion) (evaluateWith extra defaultApp).config.assertions
@@ -150,8 +166,20 @@ assert builtins.length (failedAssertions (defaultApp // { idFile = "/nix/store/x
 assert builtins.length (failedAssertions (defaultApp // { repository = null; })) == 1;
 assert
   builtins.length (
-    builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (storeFailures {
+    builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (failures {
       services.rworker.settingsFile = nixpkgs.lib.mkForce "/nix/store/x-settings.json";
+    })
+  ) == 1;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "must exist") (failures {
+      services.rworker.user = "ghost";
+    })
+  ) == 1;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "serverName and gitlabCi.serverName must differ") (failures {
+      services.rworker.gitlabCi.serverName = nixpkgs.lib.mkForce "runner.example.com";
     })
   ) == 1;
 assert config.services.nginx.virtualHosts."runner.example.com".forceSSL;

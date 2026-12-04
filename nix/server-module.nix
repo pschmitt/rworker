@@ -541,8 +541,61 @@ in
           assertion = !cfg.autoscaler.enable || !(builtins.hasAttr cfg.autoscaler.unitName cfg.autoscalers);
           message = "The legacy rworker autoscaler unitName must not collide with a named autoscaler.";
         }
+        {
+          assertion =
+            !(cfg.githubActions.enable && cfg.gitlabCi.enable)
+            || cfg.githubActions.serverName != cfg.gitlabCi.serverName;
+          message = "services.rworker.githubActions.serverName and gitlabCi.serverName must differ: both would define the same nginx virtual host.";
+        }
       ];
     }
+    (lib.mkIf cfg.enable {
+      assertions =
+        let
+          accounts = [
+            {
+              option = "user";
+              name = cfg.user;
+              exists = config.users.users ? ${cfg.user};
+            }
+            {
+              option = "group";
+              name = cfg.group;
+              exists = config.users.groups ? ${cfg.group};
+            }
+          ]
+          ++ lib.optionals cfg.autoscaler.enable [
+            {
+              option = "autoscaler.user";
+              name = cfg.autoscaler.user;
+              exists = config.users.users ? ${cfg.autoscaler.user};
+            }
+            {
+              option = "autoscaler.group";
+              name = cfg.autoscaler.group;
+              exists = config.users.groups ? ${cfg.autoscaler.group};
+            }
+          ]
+          ++ lib.concatLists (
+            lib.mapAttrsToList (unit: autoscaler: [
+              {
+                option = "autoscalers.${unit}.user";
+                name = autoscaler.user;
+                exists = config.users.users ? ${autoscaler.user};
+              }
+              {
+                option = "autoscalers.${unit}.group";
+                name = autoscaler.group;
+                exists = config.users.groups ? ${autoscaler.group};
+              }
+            ]) cfg.autoscalers
+          );
+        in
+        map (account: {
+          assertion = account.exists;
+          message = "services.rworker.${account.option} `${account.name}` must exist: the module does not create it. Define it in users.users or users.groups.";
+        }) accounts;
+    })
     (lib.mkIf cfg.enable {
       assertions =
         let
