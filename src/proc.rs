@@ -63,7 +63,10 @@ pub fn wait(child: &mut std::process::Child) -> std::io::Result<ExitStatus> {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if !forwarded && crate::signals::pending() == Some(libc::SIGTERM) {
+        if !forwarded
+            && crate::signals::forwarding()
+            && crate::signals::pending() == Some(libc::SIGTERM)
+        {
             forwarded = true;
             if let Ok(pid) = libc::pid_t::try_from(child.id()) {
                 // SAFETY: the child has not been reaped, so the PID is ours.

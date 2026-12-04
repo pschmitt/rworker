@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::Stdio;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// "in 1h 59m (14:13)" for an epoch timestamp.
@@ -42,7 +42,15 @@ pub fn epoch(v: &Value) -> i64 {
 /// lines become a spinner with the stage and elapsed time, redrawn in place
 /// on a terminal and gone once the worker is ready or failed; anything
 /// else is printed above it. Without a terminal only the other lines pass.
-fn render_progress(ctx: &Ctx, stderr: impl Read + Send + 'static, emit_stages: bool) {
+///
+/// The worker's name is noted from its "creating NAME (...)" line, so that
+/// an interrupted `up` knows what to delete.
+fn render_progress(
+    no_color: bool,
+    stderr: impl Read + Send + 'static,
+    emit_stages: bool,
+    name: Arc<Mutex<Option<String>>>,
+) {
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stderr);
@@ -55,14 +63,46 @@ fn render_progress(ctx: &Ctx, stderr: impl Read + Send + 'static, emit_stages: b
                 Ok(_) if buf.last() != Some(&b'\n') => break,
                 Ok(_) => {
                     buf.pop();
-                    if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                    let line = String::from_utf8_lossy(&buf).into_owned();
+                    if let Some(created) = line
+                        .strip_prefix("creating ")
+                        .and_then(|rest| rest.split_whitespace().next())
+                    {
+                        *name.lock().unwrap_or_else(|e| e.into_inner()) = Some(created.to_owned());
+                    }
+                    if tx.send(line).is_err() {
                         break;
                     }
                 }
             }
         }
     });
-    render_progress_lines(rx, ctx.no_color, emit_stages);
+    render_progress_lines(rx, no_color, emit_stages);
+}
+
+/// Wait for the control host's `up`, ending it with SIGTERM when we are
+/// interrupted. Returns the status and the signal that arrived, if any.
+fn wait_for_up(
+    child: &mut std::process::Child,
+) -> std::io::Result<(std::process::ExitStatus, Option<i32>)> {
+    let mut interrupted = None;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, interrupted));
+        }
+        if interrupted.is_none()
+            && let Some(signal) = crate::signals::pending()
+        {
+            interrupted = Some(signal);
+            if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: the child has not been reaped, so the PID is ours.
+                unsafe {
+                    libc::kill(pid, libc::SIGTERM);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn render_progress_lines(rx: mpsc::Receiver<String>, no_color: bool, emit_stages: bool) {
@@ -406,6 +446,10 @@ fn hosted_up(
         ));
         Err(Fail(1))
     })();
+    if ready.is_err() {
+        // The cancellation must get through after a trapped SIGTERM.
+        crate::signals::stop_forwarding();
+    }
     if ready.is_err()
         && !matches!(
             state::remote_quiet(ctx, &[&action("down"), &id, &owner]),
@@ -774,6 +818,9 @@ fn up_attempt(
     remote_args.extend(rest);
     let mut cmd = state::control_cmd(ctx, &remote_args);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Ctrl-C or SIGTERM while the control host creates the worker: end the
+    // remote `up` and delete the worker if it has been named already.
+    crate::signals::trap();
     let mut child = cmd.spawn().map_err(|e| {
         ctx.err(&format!("{}: ssh: {e}", ctx.me));
         Fail(1)
@@ -785,8 +832,34 @@ fn up_attempt(
         let _ = stdout.read_to_end(&mut s);
         s
     });
-    render_progress(ctx, stderr, emit_stages);
-    let st = child.wait().map_err(|_| Fail(1))?;
+    let seen = Arc::new(Mutex::new(None));
+    let progress = {
+        let (no_color, seen) = (ctx.no_color, Arc::clone(&seen));
+        std::thread::spawn(move || render_progress(no_color, stderr, emit_stages, seen))
+    };
+    let waited = wait_for_up(&mut child);
+    if matches!(waited, Ok((_, Some(_)))) {
+        // A shared SSH connection keeps the pipes open until the remote
+        // `up` ends: give the last progress lines a moment, then go on.
+        let end = Instant::now() + Duration::from_secs(2);
+        while !progress.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    } else {
+        let _ = progress.join();
+    }
+    let (st, interrupted) = waited.map_err(|_| Fail(1))?;
+    if let Some(signal) = interrupted {
+        let name = seen.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match name {
+            Some(name) => {
+                ctx.err(&format!("Interrupted; deleting {}", paint::vm(ctx, &name)));
+                drop(super::exec::Cleanup::new(ctx, name, false));
+            }
+            None => ctx.err("Interrupted before the worker was named"),
+        }
+        return Err(Fail(128 + signal));
+    }
     let out = reader.join().unwrap_or_default();
     if !st.success() {
         return Err(Fail(if st.code() == Some(255) { 255 } else { 1 }));
@@ -996,7 +1069,13 @@ fn ssh_target(ctx: &Ctx, name: &str, user: &str) -> R<(Vec<String>, String)> {
 /// the fresh peer, so retry the connection for a little while.
 pub fn connect(ctx: &Ctx, name: &str, user: &str, topic: &str) -> R {
     let (opts, login) = ssh_target(ctx, name, user)?;
-    if !wait_for_ssh(ctx, name, &opts, &login)? {
+    let ready = wait_for_ssh(ctx, name, &opts, &login);
+    if crate::signals::pending().is_some() && !matches!(ready, Ok(true)) {
+        // Ctrl-C while waiting: the worker was made for this login.
+        ctx.err(&format!("Interrupted; deleting {}", paint::vm(ctx, name)));
+        drop(super::exec::Cleanup::new(ctx, name.to_owned(), false));
+    }
+    if !ready? {
         ctx.err(&format!("{name} did not become reachable over SSH"));
         return Err(Fail(1));
     }

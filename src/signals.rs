@@ -11,6 +11,7 @@ struct Flags {
     term: Arc<AtomicBool>,
 }
 
+static FORWARD: AtomicBool = AtomicBool::new(true);
 static FLAGS: OnceLock<Flags> = OnceLock::new();
 
 /// Catch SIGINT and SIGTERM from now on (instead of dying).
@@ -22,6 +23,17 @@ pub fn trap() {
         let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&term));
         Flags { int, term }
     });
+}
+
+/// Stop `proc::wait` passing a trapped SIGTERM on to its children: cleanup
+/// commands run after the signal and must be allowed to finish.
+pub fn stop_forwarding() {
+    FORWARD.store(false, Ordering::SeqCst);
+}
+
+/// Whether a trapped SIGTERM is passed on to a waited-for child.
+pub fn forwarding() -> bool {
+    FORWARD.load(Ordering::SeqCst)
 }
 
 /// Which trapped signal arrived, if any.

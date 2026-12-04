@@ -30,6 +30,9 @@ impl Drop for Cleanup<'_> {
             return;
         }
         let ctx = self.ctx;
+        // A trapped SIGTERM must not be passed on to the request that
+        // deletes the worker.
+        signals::stop_forwarding();
         let owner = ctx.owner();
         let remote = ["down", &self.name, "--owner", &owner];
         let hosted;
