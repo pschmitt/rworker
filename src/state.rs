@@ -360,6 +360,39 @@ fn ssh_port_open(ip: &str, timeout: Duration) -> bool {
     false
 }
 
+/// Probes all candidates concurrently and returns the index of the first one
+/// in preference order that is reachable. An earlier candidate wins over a
+/// later one that answered sooner, but the result is returned as soon as every
+/// more-preferred candidate has failed.
+fn first_reachable<F>(candidates: &[String], probe: F) -> Option<usize>
+where
+    F: Fn(&str) -> bool + Send + Sync + 'static,
+{
+    let probe = std::sync::Arc::new(probe);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (index, ip) in candidates.iter().enumerate() {
+        let (tx, probe, ip) = (tx.clone(), probe.clone(), ip.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send((index, probe(&ip)));
+        });
+    }
+    drop(tx);
+    let mut results: Vec<Option<bool>> = vec![None; candidates.len()];
+    while let Ok((index, ok)) = rx.recv() {
+        results[index] = Some(ok);
+        // The decision is known once the prefix up to the first success is
+        // fully resolved.
+        for result in &results {
+            match result {
+                Some(true) => return results.iter().position(|r| *r == Some(true)),
+                Some(false) => {}
+                None => break,
+            }
+        }
+    }
+    None
+}
+
 /// The address to reach a worker at. Workers join NetBird and Tailscale
 /// (or are reached on their fixed address); one overlay can be down while
 /// the other works, so probe SSH on each known address (the recorded one
@@ -414,16 +447,15 @@ pub fn worker_ip(ctx: &Ctx, name: &str) -> R<String> {
     }
     if candidates.len() > 1 {
         let timeout = probe_timeout();
-        for ip in &candidates {
-            if ssh_port_open(ip, timeout) {
-                // Remember the address that works: the next call tries it
-                // first and does not wait for the dead overlay again.
-                if ip != &candidates[0] {
-                    let updated = jq::merge(&state, &[("ip", json!(ip))]);
-                    let _ = write_state(ctx, name, &updated);
-                }
-                return Ok(ip.clone());
+        if let Some(index) = first_reachable(&candidates, move |ip| ssh_port_open(ip, timeout)) {
+            let ip = &candidates[index];
+            // Remember the address that works: the next call tries it
+            // first and does not wait for the dead overlay again.
+            if index != 0 {
+                let updated = jq::merge(&state, &[("ip", json!(ip))]);
+                let _ = write_state(ctx, name, &updated);
             }
+            return Ok(ip.clone());
         }
     }
     Ok(candidates[0].clone())
@@ -649,5 +681,60 @@ mod tests {
         assert_eq!(parse_probe_timeout("nan"), Duration::ZERO);
         assert_eq!(parse_probe_timeout("-3"), Duration::ZERO);
         assert_eq!(parse_probe_timeout("junk"), Duration::from_secs(4));
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::first_reachable;
+    use std::time::{Duration, Instant};
+
+    fn addrs(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn earlier_preferred_address_wins_over_faster_later_one() {
+        let started = Instant::now();
+        let got = first_reachable(&addrs(&["slow", "fast"]), |ip| {
+            if ip == "slow" {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            true
+        });
+        assert_eq!(got, Some(0));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+    }
+
+    #[test]
+    fn probes_run_concurrently_and_dead_ones_do_not_block() {
+        let started = Instant::now();
+        let got = first_reachable(&addrs(&["dead1", "dead2", "live"]), |ip| {
+            if ip.starts_with("dead") {
+                std::thread::sleep(Duration::from_millis(300));
+                return false;
+            }
+            true
+        });
+        assert_eq!(got, Some(2));
+        assert!(started.elapsed() < Duration::from_millis(600));
+    }
+
+    #[test]
+    fn none_reachable() {
+        assert_eq!(first_reachable(&addrs(&["a", "b"]), |_| false), None);
+    }
+
+    #[test]
+    fn slower_failures_after_the_winner_are_not_awaited() {
+        let started = Instant::now();
+        let got = first_reachable(&addrs(&["dead", "live", "slowdead"]), |ip| {
+            if ip == "slowdead" {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            ip == "live"
+        });
+        assert_eq!(got, Some(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

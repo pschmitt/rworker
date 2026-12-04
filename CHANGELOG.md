@@ -115,6 +115,7 @@
 - The NixOS module asserts that `user`, `group` and the autoscaler accounts exist instead of failing at runtime, and that the GitHub and GitLab runner `serverName`s differ.
 
 - The NixOS module refuses secret paths (`settingsFile`, `web.tokenFile`, `web.identityFile`, `logCache.identityFile`, `api.https.certificateKeyFile`, `builderClient.identityFile` and the autoscaler settings files) that point into the world-readable Nix store.
+- Commands that reach a worker over several overlay networks probe all of its addresses at the same time, so one dead overlay no longer delays the connection by the probe timeout.
 
 - The web console shows archived job logs again: a per-worker log stream with no live log falls back to the archive instead of waiting forever.
 
