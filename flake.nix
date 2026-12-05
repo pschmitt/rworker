@@ -80,15 +80,13 @@
                   python3 ${./tests/server-parity/github-leases.py} ${rworker.unwrapped}/bin/rworker
                   touch "$out"
                 '';
-            web-console =
-              pkgs.runCommand "rworker-web-console-test" { nativeBuildInputs = [ pkgs.nodejs ]; }
-                ''
-                  mkdir -p src tests
-                  cp -r ${./src/web} src/web
-                  cp -r ${./tests/web} tests/web
-                  node --test tests/web/*.test.mjs
-                  touch "$out"
-                '';
+            web-console = pkgs.runCommand "rworker-web-console-test" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+              mkdir -p src tests
+              cp -r ${./src/web} src/web
+              cp -r ${./tests/web} tests/web
+              node --test tests/web/*.test.mjs
+              touch "$out"
+            '';
             github-app-token =
               pkgs.runCommand "rworker-github-app-token-test" { nativeBuildInputs = [ pkgs.python3 ]; }
                 ''
