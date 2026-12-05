@@ -234,7 +234,14 @@
       # Expose both Linux architectures to Circus.
       hydraJobs = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: {
         packages = self.packages.${system};
-        checks = self.checks.${system};
+        # The VM test needs the kvm and nixos-test features. Only the x86_64
+        # KVM pool has them: the GitHub ARM runners have no /dev/kvm, so the
+        # aarch64 copy would sit in the queue forever.
+        checks =
+          if system == "x86_64-linux" then
+            self.checks.${system}
+          else
+            removeAttrs self.checks.${system} [ "server-module-vm" ];
       });
 
       overlays.default = _final: prev: {
