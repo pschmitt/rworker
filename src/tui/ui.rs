@@ -648,7 +648,7 @@ impl App {
                         ("PgUp / PgDn", "Move by ten workers"),
                         ("Ctrl-U / Ctrl-D", "Move by ten workers"),
                         (
-                            "Enter / o",
+                            "Enter / → / o",
                             "Worker jobs, or cached logs for retired workers",
                         ),
                         ("J", "All jobs"),
@@ -675,11 +675,11 @@ impl App {
                     vec![
                         ("↑ / ↓ or k / j", "Select a job"),
                         ("g / G", "First / last job"),
-                        ("Enter / l", "Selected log / all logs for this worker"),
+                        ("Enter / → / l", "Selected log / all logs for this worker"),
                         ("c / p / s", "Start job / job processes / SSH"),
                         ("d / r", "Toggle finished jobs / reload"),
                         ("J / W", "Return to workers"),
-                        ("Esc / q / Backspace / h", "Back"),
+                        ("Esc / q / Backspace / ← / h", "Back"),
                         ("Click / wheel", "Select jobs"),
                     ],
                 ),
@@ -688,9 +688,9 @@ impl App {
                     vec![
                         ("↑ / ↓ or k / j", "Select a profile"),
                         ("Home / End or g / G", "First / last profile"),
-                        ("Enter / i", "Details for the selected profile"),
+                        ("Enter / → / i", "Details for the selected profile"),
                         ("c", "New worker from the selected profile"),
-                        ("Esc / q / Backspace / h", "Back"),
+                        ("Esc / q / Backspace / ← / h", "Back"),
                         ("Click / wheel", "Select profiles"),
                     ],
                 ),
@@ -706,7 +706,7 @@ impl App {
                         ("w / c", "Toggle wrap / clear output"),
                         ("Mouse wheel", "Scroll"),
                         ("Esc", "Clear the filter or go back"),
-                        ("q / Backspace / h", "Back"),
+                        ("q / Backspace / ← / h", "Back"),
                     ];
                     keys.push(if view.worker.is_some() {
                         ("J", "Jobs for this worker")

@@ -543,3 +543,24 @@ fn an_unbound_key_changes_nothing() {
     assert_eq!(selected(&a), Some("adhoc-a"));
     assert!(a.prompt.is_none() && a.confirm.is_none() && a.stack.is_empty() && !a.quit);
 }
+
+#[test]
+fn left_goes_back_and_right_acts_like_enter() {
+    let mut a = app();
+    a.stack.push(jobs_view(&[]));
+    a.stack.push(Sub::Text(log_view("adhoc-a")));
+    press(&mut a, KeyCode::Left);
+    assert_eq!(a.stack.len(), 1, "Left leaves the log");
+    press(&mut a, KeyCode::Left);
+    assert!(a.stack.is_empty(), "Left leaves the jobs");
+    press(&mut a, KeyCode::Left);
+    assert!(
+        a.stack.is_empty() && !a.quit,
+        "Left in workers changes nothing"
+    );
+
+    // Right opens the selection like Enter, which asks for a worker here.
+    a.set_workers(&[]);
+    press(&mut a, KeyCode::Right);
+    assert_eq!(flash(&a), "no worker selected");
+}

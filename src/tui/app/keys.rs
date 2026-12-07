@@ -101,6 +101,13 @@ impl App {
             }
             _ => {}
         }
+        // Left goes back and Right opens the selection, like Backspace and
+        // Enter.
+        let k = match k.code {
+            KeyCode::Left if k.modifiers.is_empty() => KeyEvent::from(KeyCode::Backspace),
+            KeyCode::Right if k.modifiers.is_empty() => KeyEvent::from(KeyCode::Enter),
+            _ => k,
+        };
         match self.stack.last() {
             None => self.workers_key(k),
             Some(Sub::Jobs(_)) => self.jobs_key(k),

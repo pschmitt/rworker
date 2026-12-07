@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- In the TUI, Left goes back like Backspace and Right opens the selection like Enter, in the worker, jobs, profiles and log views. Text fields keep using them to move the cursor.
+
 - The leftover nixbot names are gone: worker images now print `RWORKER-HOSTKEY` to the serial console, and rworker labels the workers it creates with the `rworker-kind` metadata key. Both are still read under their former names (`NIXBOT-WORKER-HOSTKEY`, `nixbot-worker`), so existing images and servers keep working; anything outside this repository that greps the console for the old marker or reads the old metadata key should accept both.
 
 - The control socket now takes the caller's account from the kernel (`SO_PEERCRED`) instead of trusting the `--owner` a client sends: a request can only create, edit or delete workers in its own name (`USER@DEVICE` with the connecting user), and leaving `--owner` out no longer skips the check. Root, the service account and the web console's account may still act for any owner; `--force` still overrides a mismatch. A client whose local user name differs from its account on the controller is refused.
