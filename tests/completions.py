@@ -56,7 +56,7 @@ def run_shell(shell, capture):
         )
         if shell == "zsh":
             setup = (
-                "autoload -Uz compinit; compinit -D\n" + mock
+                "autoload -Uz compinit; compinit -u -D\n" + mock
                 + f"source {completion} 2>/dev/null\ncompdef _rworker rworker\n"
                 + f"__capture() {{ print -rn -- \"$BUFFER\" > {output}; }}\n"
                 + "zle -N __capture\nbindkey '^X^P' __capture\n"
