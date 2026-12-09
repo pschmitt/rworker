@@ -20,4 +20,4 @@ concurrency:
 
 jobs:
   nix:
-    uses: pschmitt/ci-workflows/.github/workflows/nix-lint.yaml@7eb0d1caef1f1ed4862cb48d82c0af7ef2b76985 # main
+    uses: pschmitt/ci-workflows/.github/workflows/nix-lint.yaml@main

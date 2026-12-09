@@ -14,7 +14,7 @@ concurrency:
 jobs:
   # rustfmt, clippy (warnings are errors) and cargo-deny.
   lint:
-    uses: pschmitt/ci-workflows/.github/workflows/rust-lint.yaml@7eb0d1caef1f1ed4862cb48d82c0af7ef2b76985 # main
+    uses: pschmitt/ci-workflows/.github/workflows/rust-lint.yaml@main
     with:
       deny: true
   # The job manager runs on the workers and the completions in the user's

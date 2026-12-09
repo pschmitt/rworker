@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: pschmitt/ci-workflows/.github/actions/nix-setup@7eb0d1caef1f1ed4862cb48d82c0af7ef2b76985 # main
+      - uses: pschmitt/ci-workflows/.github/actions/nix-setup@main
       - name: Run controller assignment
         env:
           RWORKER_AGENT_URL: ${{ vars.RWORKER_AGENT_URL }}

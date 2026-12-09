@@ -27,6 +27,6 @@ permissions:
 
 jobs:
   validate:
-    uses: pschmitt/ci-workflows/.github/workflows/home-assistant.yaml@7eb0d1caef1f1ed4862cb48d82c0af7ef2b76985 # main
+    uses: pschmitt/ci-workflows/.github/workflows/home-assistant.yaml@main
     with:
       lint-path: custom_components/rworker

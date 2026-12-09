@@ -17,5 +17,14 @@
     "schedule": [
       "on monday"
     ]
-  }
+  },
+  "packageRules": [
+    {
+      "description": "Shared workflows from pschmitt/ci-workflows stay on @main (repository rule); do not pin or update them.",
+      "matchPackageNames": [
+        "pschmitt/ci-workflows"
+      ],
+      "enabled": false
+    }
+  ]
 }
