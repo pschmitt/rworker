@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Worker SSH sessions (`logs`, `ssh`, `sync`, ...) now give up connecting after 15 seconds (5 with `RWORKER_IDENTITY_FILE`), and so does the proxy hop to the controller for GitHub-hosted workers, instead of hanging forever when the network path is dead, for example with broken IPv6.
+
 - In the TUI, Left goes back like Backspace and Right opens the selection like Enter, in the worker, jobs, profiles and log views. Text fields keep using them to move the cursor.
 
 - The leftover nixbot names are gone: worker images now print `RWORKER-HOSTKEY` to the serial console, and rworker labels the workers it creates with the `rworker-kind` metadata key. Both are still read under their former names (`NIXBOT-WORKER-HOSTKEY`, `nixbot-worker`), so existing images and servers keep working; anything outside this repository that greps the console for the old marker or reads the old metadata key should accept both.

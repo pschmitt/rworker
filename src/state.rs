@@ -493,6 +493,8 @@ pub fn hosted_proxy_command(ctx: &Ctx, port: u64) -> String {
         "BatchMode=yes",
         "-o",
         "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=15",
         "-W",
         &target,
         "--",
@@ -501,6 +503,16 @@ pub fn hosted_proxy_command(ctx: &Ctx, port: u64) -> String {
     .replace('%', "%%")
     .trim_end()
     .to_owned()
+}
+
+/// Seconds ssh waits for a worker connection: short when a dedicated identity
+/// file is configured (a probe), otherwise long enough for a slow mesh path.
+fn worker_connect_timeout() -> u32 {
+    if std::env::var_os("RWORKER_IDENTITY_FILE").is_some_and(|path| !path.is_empty()) {
+        5
+    } else {
+        15
+    }
 }
 
 pub fn ssh_opts_with_relay(ctx: &Ctx, name: &str, local_relay: bool) -> Vec<String> {
@@ -529,6 +541,10 @@ pub fn ssh_opts_with_relay(ctx: &Ctx, name: &str, local_relay: bool) -> Vec<Stri
         "ServerAliveInterval=15".to_string(),
         "-o".to_string(),
         "ServerAliveCountMax=8".to_string(),
+        // A dead network path (blackholed SYNs) must fail instead of hanging
+        // at connect forever. The identity-file branch below shortens it.
+        "-o".to_string(),
+        format!("ConnectTimeout={}", worker_connect_timeout()),
     ];
     if hosted_id(name).is_some() {
         let port = read_state(ctx, name)
@@ -559,8 +575,6 @@ pub fn ssh_opts_with_relay(ctx: &Ctx, name: &str, local_relay: bool) -> Vec<Stri
         options.push(identity.to_string_lossy().into_owned());
         options.push("-o".into());
         options.push("IdentitiesOnly=yes".into());
-        options.push("-o".into());
-        options.push("ConnectTimeout=5".into());
     }
     options
 }
