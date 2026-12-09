@@ -151,12 +151,28 @@
                   python3 tests/mcp/test-rworker-mcp.py
                   # The unit test fakes the SDK. Start the packaged server
                   # against the real one and list its tools, so a broken
-                  # import or tool signature fails here.
+                  # import or tool signature fails here. Keep its stdin open
+                  # until the tools/list reply arrives: on EOF the server
+                  # may drop a request it has not answered yet.
+                  coproc server {
+                    ${rworker.mcp}/bin/rworker-mcp --rworker ${pkgs.coreutils}/bin/true
+                  }
                   printf '%s\n' \
                     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
                     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
                     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-                    | ${rworker.mcp}/bin/rworker-mcp --rworker ${pkgs.coreutils}/bin/true > tools.json
+                    >&"''${server[1]}"
+                  while IFS= read -r -t 60 line <&"''${server[0]}"; do
+                    case $line in
+                      *'"id":2,'*)
+                        printf '%s\n' "$line" > tools.json
+                        break
+                        ;;
+                    esac
+                  done
+                  pid=$server_PID
+                  eval "exec ''${server[1]}>&-"
+                  wait "$pid" || true
                   grep -q '"exec_ephemeral"' tools.json
                   touch $out
                 '';
