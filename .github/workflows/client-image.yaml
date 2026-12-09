@@ -29,7 +29,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: pschmitt/ci-workflows/.github/workflows/nix-image.yaml@main
+    uses: pschmitt/ci-workflows/.github/workflows/nix-image.yaml@7eb0d1caef1f1ed4862cb48d82c0af7ef2b76985 # main
     with:
       image-name: ghcr.io/pschmitt/rworker
       package: .#client-image
