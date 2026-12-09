@@ -18,15 +18,17 @@ let
     RWORKER_EVENT_DIRECTORY = eventDirectory;
     RWORKER_EVENT_RETENTION_DAYS = toString cfg.logCache.retentionDays;
   };
-  logReaderEnvironment = controlHostEnvironment // {
-    RWORKER_CONTROL_SOCKET = socket;
-  }
-  // lib.optionalAttrs (cfg.logCache.workerUser != null) {
-    RWORKER_USER = cfg.logCache.workerUser;
-  }
-  // lib.optionalAttrs (cfg.logCache.identityFile != null) {
-    RWORKER_LOG_CACHE_IDENTITY = cfg.logCache.identityFile;
-  };
+  logReaderEnvironment =
+    controlHostEnvironment
+    // {
+      RWORKER_CONTROL_SOCKET = socket;
+    }
+    // lib.optionalAttrs (cfg.logCache.workerUser != null) {
+      RWORKER_USER = cfg.logCache.workerUser;
+    }
+    // lib.optionalAttrs (cfg.logCache.identityFile != null) {
+      RWORKER_LOG_CACHE_IDENTITY = cfg.logCache.identityFile;
+    };
   socket = "/run/rworker-control.sock";
   webOrigin =
     if cfg.web.origin != null then
@@ -225,7 +227,11 @@ let
     postBuild = ''
       wrapProgram "$out/bin/rworker" \
         --set RWORKER_CONTROL_SOCKET ${socket} \
-        ${lib.optionalString (cfg.controlHost != null) "--set-default RWORKER_HOST ${lib.escapeShellArg cfg.controlHost}"} \
+        ${
+          lib.optionalString (
+            cfg.controlHost != null
+          ) "--set-default RWORKER_HOST ${lib.escapeShellArg cfg.controlHost}"
+        } \
         --set RWORKER_CONTROL_SSH_COMPAT 1 \
         ${lib.optionalString cfg.builderGateway.enable "--set RWORKER_BUILDER_ARCHIVE 1"} \
         ${lib.optionalString (cfg.logCache.operator != null) (
