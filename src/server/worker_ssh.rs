@@ -464,14 +464,64 @@ pub(super) fn fixed_address(addresses: &Value) -> Option<std::net::Ipv4Addr> {
     }
 }
 
-/// Whether a worker is in use; `None` if it could not be reached. An error
+/// What a probe saw on a worker.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Probe {
+    /// A workload (or, without `workloads_only`, a busy user's process) runs.
+    pub processes: bool,
+    pub load: f64,
+    /// CPU seconds used so far by the workloads, the build users and the
+    /// Nix daemon, children included; only with `workloads_only`.
+    pub cpu: Option<f64>,
+}
+
+/// The share of one core the workloads must use between two probes to count
+/// as working. A build stuck for hours (a hung test under emulation) stays
+/// far below it; a slow download or a link step stays above.
+const WORKING_CPU_SHARE: f64 = 0.01;
+/// The shortest span a CPU rate is measured over.
+const MIN_SAMPLE_SPAN: f64 = 60.0;
+/// How long a CPU sample is used before it is replaced.
+const SAMPLE_REFRESH: f64 = 600.0;
+/// Worker metadata key of the last CPU sample, `SECONDS@EPOCH`.
+pub(super) const CPU_SAMPLE_KEY: &str = "activity_cpu";
+
+/// Whether a probed worker is in use, and the CPU sample to record for the
+/// next probe, if it changed. Running workloads count only while they use
+/// CPU: a hung build would otherwise renew the grace period until the
+/// maximum lifetime. Without an earlier sample they count as working.
+pub(super) fn judge(probe: &Probe, previous: Option<&str>, now: f64) -> (bool, Option<String>) {
+    let Some(cpu) = probe.cpu else {
+        return (probe.processes || probe.load > 1.0, None);
+    };
+    if !probe.processes {
+        return (probe.load > 1.0, None);
+    }
+    let sample = || Some(format!("{cpu}@{}", now as i64));
+    let previous = previous.and_then(|text| {
+        let (seconds, at) = text.split_once('@')?;
+        Some((seconds.parse::<f64>().ok()?, at.parse::<f64>().ok()?))
+    });
+    let Some((seconds, at)) = previous.filter(|(seconds, at)| *seconds <= cpu && *at <= now) else {
+        // No sample yet, or the processes changed: start measuring.
+        return (true, sample());
+    };
+    let span = now - at;
+    if span < MIN_SAMPLE_SPAN {
+        return (true, None);
+    }
+    let working = (cpu - seconds) / span >= WORKING_CPU_SHARE || probe.load > 1.0;
+    (working, (span >= SAMPLE_REFRESH).then(sample).flatten())
+}
+
+/// What a worker is doing; `None` if it could not be reached. An error
 /// means that NetBird, which may reach it, could not be asked.
 pub(super) fn activity(
     settings: &Value,
     name: &str,
     host_key: &str,
     workloads_only: bool,
-) -> Result<Option<bool>, String> {
+) -> Result<Option<Probe>, String> {
     let ((preferred, overlays), netbird_error) = lookup(settings, name);
     let mut routes = preferred.into_iter();
     let mut alternate = overlays
@@ -491,10 +541,21 @@ pub(super) fn activity(
     }
 }
 
-fn active(settings: &Value, ip: IpAddr, host_key: &str, workloads_only: bool) -> Option<bool> {
+/// pgrep matches Linux comm, which is limited to 15 bytes.
+const WORKLOADS: &str = "-x 'nix|nix-build|nix-store|cargo.*|rustc|gcc.*|g\\+\\+.*|cc|cc1.*|c\\+\\+|clang.*|make|gmake|ninja|cmake|ld|ld\\.lld|mold|go|javac|gradle.*|meson|bazel.*|buck2|zig'";
+
+/// Prints the CPU seconds (user and system, with waited-for children) of
+/// the workloads, the build users and the Nix daemon, or `-`.
+fn cpu_command() -> String {
+    format!(
+        "p=$({{ pgrep {WORKLOADS}; pgrep -G nixbld; pgrep -x nix-daemon; }} | sort -un | sed 's|.*|/proc/&/stat|'); \
+         if [ -n \"$p\" ]; then awk '{{ sub(/.*\\) /, \"\"); t += $12 + $13 + $14 + $15 }} END {{ printf \"%.2f\\n\", t / 100 }}' $p 2>/dev/null; else echo 0; fi"
+    )
+}
+
+fn active(settings: &Value, ip: IpAddr, host_key: &str, workloads_only: bool) -> Option<Probe> {
     let process_filter = if workloads_only {
-        // pgrep matches Linux comm, which is limited to 15 bytes.
-        "-x 'nix|nix-build|nix-store|cargo.*|rustc|gcc.*|g\\+\\+.*|cc|cc1.*|c\\+\\+|clang.*|make|gmake|ninja|cmake|ld|ld\\.lld|mold|go|javac|gradle.*|meson|bazel.*|buck2|zig'".to_owned()
+        WORKLOADS.to_owned()
     } else {
         let users = settings["busyUsers"]
             .as_array()?
@@ -504,8 +565,13 @@ fn active(settings: &Value, ip: IpAddr, host_key: &str, workloads_only: bool) ->
             .join(",");
         format!("-u {}", crate::proc::quote_words(&[users]))
     };
+    let cpu = if workloads_only {
+        cpu_command()
+    } else {
+        "echo -".to_owned()
+    };
     let command = format!(
-        "printf '%s %s %s\\n' \"$(pgrep -c {process_filter} || true)\" \"$(pgrep -c -G nixbld || true)\" \"$(cut -d' ' -f1 /proc/loadavg)\""
+        "printf '%s %s %s %s\\n' \"$(pgrep -c {process_filter} || true)\" \"$(pgrep -c -G nixbld || true)\" \"$(cut -d' ' -f1 /proc/loadavg)\" \"$({cpu})\""
     );
     let output = match run(settings, ip, host_key, &command, None, 30) {
         Ok(output) if output.status.success() => output,
@@ -518,12 +584,90 @@ fn active(settings: &Value, ip: IpAddr, host_key: &str, workloads_only: bool) ->
             return None;
         }
     };
-    let text = String::from_utf8_lossy(&output.stdout);
+    parse_probe(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_probe(text: &str) -> Option<Probe> {
     let mut fields = text.split_whitespace();
     let processes = fields.next()?.parse::<i64>().ok()?;
     let builds = fields.next()?.parse::<i64>().ok()?;
     let load = fields.next()?.parse::<f64>().ok()?;
-    Some(processes > 0 || builds > 0 || load > 1.0)
+    let cpu = fields.next().and_then(|field| field.parse::<f64>().ok());
+    Some(Probe {
+        processes: processes > 0 || builds > 0,
+        load,
+        cpu,
+    })
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    fn probe(processes: bool, load: f64, cpu: Option<f64>) -> Probe {
+        Probe {
+            processes,
+            load,
+            cpu,
+        }
+    }
+
+    #[test]
+    fn parses_the_probe_output_with_and_without_cpu() {
+        assert_eq!(
+            parse_probe("2 0 0.28 93.5\n"),
+            Some(probe(true, 0.28, Some(93.5)))
+        );
+        assert_eq!(parse_probe("0 0 1.5 -\n"), Some(probe(false, 1.5, None)));
+        assert_eq!(parse_probe("garbage"), None);
+    }
+
+    #[test]
+    fn a_first_sample_counts_as_working_and_is_recorded() {
+        let (active, sample) = judge(&probe(true, 0.1, Some(50.0)), None, 1000.0);
+        assert!(active);
+        assert_eq!(sample.as_deref(), Some("50@1000"));
+    }
+
+    #[test]
+    fn a_hung_build_is_idle_once_measured() {
+        // 1.5 CPU seconds in ten minutes: far below 1% of a core.
+        let (active, sample) = judge(&probe(true, 0.2, Some(51.5)), Some("50@1000"), 1600.0);
+        assert!(!active);
+        assert_eq!(sample.as_deref(), Some("51.5@1600"));
+    }
+
+    #[test]
+    fn a_working_build_stays_active_and_keeps_its_sample_for_a_while() {
+        let (active, sample) = judge(&probe(true, 0.5, Some(110.0)), Some("50@1000"), 1120.0);
+        assert!(active);
+        assert_eq!(sample, None);
+    }
+
+    #[test]
+    fn too_short_a_span_or_changed_processes_count_as_working() {
+        assert_eq!(
+            judge(&probe(true, 0.0, Some(50.0)), Some("50@1000"), 1030.0),
+            (true, None)
+        );
+        let (active, sample) = judge(&probe(true, 0.0, Some(10.0)), Some("50@1000"), 1600.0);
+        assert!(active);
+        assert_eq!(sample.as_deref(), Some("10@1600"));
+    }
+
+    #[test]
+    fn load_and_busy_users_count_without_cpu() {
+        assert_eq!(
+            judge(&probe(false, 2.0, Some(0.0)), None, 1000.0),
+            (true, None)
+        );
+        assert_eq!(
+            judge(&probe(false, 0.1, Some(0.0)), None, 1000.0),
+            (false, None)
+        );
+        assert_eq!(judge(&probe(true, 0.0, None), None, 1000.0), (true, None));
+        assert!(judge(&probe(true, 3.0, Some(50.0)), Some("50@1000"), 1600.0).0);
+    }
 }
 
 #[cfg(test)]

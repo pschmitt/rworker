@@ -93,14 +93,14 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
             return Ok(());
         }
         let protect_in_use = cfg["reapProtectInUse"] == true;
-        let active = if decision == BeforeProbe::Probe || protect_in_use {
+        let probe = if decision == BeforeProbe::Probe || protect_in_use {
             let key = metadata
                 .get("host_key")
                 .and_then(Value::as_str)
                 .filter(|key| !key.is_empty());
             match key {
                 Some(key) => match worker_ssh::activity(cfg, name, key, protect_in_use) {
-                    Ok(active) => active,
+                    Ok(probe) => probe,
                     Err(error) => {
                         eprintln!("keeping {name} (activity unknown: {error})");
                         return Ok(());
@@ -111,12 +111,35 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
         } else {
             None
         };
+        let (active, cpu_sample) = match &probe {
+            Some(probe) => {
+                let previous = metadata
+                    .get(worker_ssh::CPU_SAMPLE_KEY)
+                    .and_then(Value::as_str);
+                let (active, sample) = worker_ssh::judge(probe, previous, now);
+                (Some(active), sample)
+            }
+            None => (None, None),
+        };
+        // Kept workers remember the sample, for the next pass to measure
+        // the CPU their workloads used in between.
+        let keep = |compute: &mut OpenStack| -> Result<(), String> {
+            if let Some(sample) = cpu_sample.as_ref().filter(|_| !dry_run) {
+                compute.set_metadata(
+                    &id,
+                    [(worker_ssh::CPU_SAMPLE_KEY.into(), json!(sample))]
+                        .into_iter()
+                        .collect(),
+                )?;
+            }
+            Ok(())
+        };
         let reason = match decision {
             BeforeProbe::Keep => return Ok(()),
             BeforeProbe::DeleteUnready => "never became ready",
             BeforeProbe::DeleteAtMaximumLifetime => "maximum lifetime reached",
             BeforeProbe::Probe => match policy.after_probe(&worker, now, active) {
-                AfterProbe::Keep => return Ok(()),
+                AfterProbe::Keep => return keep(&mut compute),
                 AfterProbe::DeleteExpired => "expired and idle",
                 AfterProbe::Busy {
                     record_activity,
@@ -137,7 +160,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                     if let Some(end) = renew_token_until.filter(|_| !dry_run) {
                         super::niks3::install(cfg, &mut compute, &id, name, &metadata, end as i64)?;
                     }
-                    return Ok(());
+                    return keep(&mut compute);
                 }
             },
         };
@@ -148,7 +171,7 @@ pub(super) fn reap(cfg: &serde_json::Value, dry_run: bool) -> Result<(), String>
                 "activity could not be ruled out"
             };
             eprintln!("keeping {name} ({activity})");
-            return Ok(());
+            return keep(&mut compute);
         }
         if dry_run {
             eprintln!("would delete {name} ({reason})");
