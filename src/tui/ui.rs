@@ -1061,7 +1061,8 @@ fn draw_text_content(f: &mut Frame, inner: Rect, v: &mut TextView, plain: bool) 
             Style::new().fg(Color::Yellow)
         } else {
             dim()
-        };
+        }
+        .add_modifier(Modifier::ITALIC);
         f.render_widget(Paragraph::new(Line::styled(msg, style)), inner);
         return;
     }

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- In the TUI log panes, the "waiting for WORKER; retrying…" notice and the "waiting for output…", "no output" and "No jobs on this worker yet" placeholders are shown in italics, like the other status lines, so they no longer look like log output.
+
 - Worker SSH sessions (`logs`, `ssh`, `sync`, ...) now give up connecting after 15 seconds (5 with `RWORKER_IDENTITY_FILE`), and so does the proxy hop to the controller for GitHub-hosted workers, instead of hanging forever when the network path is dead, for example with broken IPv6.
 
 - In the TUI, Left goes back like Backspace and Right opens the selection like Enter, in the worker, jobs, profiles and log views. Text fields keep using them to move the cursor.

@@ -742,7 +742,7 @@ impl App {
         self.preview_retry = None;
         if !view.has_live_output {
             view.clear_lines();
-            view.push_line(format!("waiting for {worker}; retrying…"), false);
+            view.push_line(format!("waiting for {worker}; retrying…"), true);
         }
         view.exit = None;
         match Stream::spawn(view.id, &self.preview_args, &self.tx) {
