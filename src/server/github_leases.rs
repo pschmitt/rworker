@@ -362,7 +362,15 @@ pub(super) fn run(
             write_lease(&dir, &lease).map_err(|error| error.to_string())?;
             Ok(json!({"id": id}))
         }
-        ("status", [id]) | ("down", [id, _]) => {
+        ("status", [id]) | ("down", [id, _]) | ("down", [id, _, _]) => {
+            // `down ID OWNER [--force]`: --force deletes another operator's
+            // lease, like an ad-hoc worker's (a phone's upgrade lease left
+            // behind, say).
+            let force = match args.get(2).map(String::as_str) {
+                None => false,
+                Some("--force") => true,
+                Some(other) => return Err(format!("Unknown option: {other}")),
+            };
             if command == "down" {
                 super::peer::verify_owner(Some(args[1].as_str()))?;
             }
@@ -373,7 +381,7 @@ pub(super) fn run(
             if lease.repository != repository {
                 return Err("Worker lease belongs to a different repository".into());
             }
-            if command == "down" && args[1] != lease.owner {
+            if command == "down" && !force && args[1] != lease.owner {
                 return Err("Worker lease belongs to a different operator".into());
             }
             reconcile(&dir, &mut lease, &backend, command == "down", guard)?;

@@ -44,6 +44,9 @@ pub fn cmd_down(ctx: &Ctx, args: &[String]) -> R {
     }
     if let Some((forge, id)) = state::hosted_id(name) {
         remote = vec![format!("{}-down", forge.key()), id.into(), ctx.owner()];
+        if force {
+            remote.push("--force".into());
+        }
     }
     if state::remote_quiet(ctx, &remote)? != 0 {
         return Err(Fail(1));
