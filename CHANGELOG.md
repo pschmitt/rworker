@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The terminal dashboard redraws the whole screen after a resize, including when a tmux client switch changes the pane size.
+
 - With `reapProtectInUse`, an expired worker counts as in use only while its builds use CPU: the reaper samples the CPU time of the build processes, the `nixbld` users and the Nix daemon (kept in the `activity_cpu` metadata key) and needs at least 1% of a core between two passes, or a load above 1. A hung build, for example a test stuck under emulation, no longer renews the grace period until the maximum lifetime; the worker is deleted an hour after it stops working.
 
 - In the TUI log panes, the "waiting for WORKER; retrying…" notice and the "waiting for output…", "no output" and "No jobs on this worker yet" placeholders are shown in italics, like the other status lines, so they no longer look like log output.

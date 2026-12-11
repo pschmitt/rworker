@@ -8,7 +8,7 @@ use super::{Start, View};
 use crate::ctx::Ctx;
 use crate::jq::{self, get};
 use ratatui::crossterm::cursor::Show;
-use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
 use ratatui::layout::{Direction, Rect};
 use ratatui::widgets::TableState;
@@ -899,20 +899,30 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
             }
             term.draw(|f| app.draw(f))?;
             app.sync_preview();
+            let mut resized = false;
             match rx.recv_timeout(Duration::from_millis(250)) {
                 Ok(msg) => {
+                    resized = matches!(&msg, Msg::Input(Event::Resize(..)));
                     app.handle(msg);
                     // Take everything that is queued before drawing again.
                     let t0 = Instant::now();
                     while t0.elapsed() < Duration::from_millis(30) {
                         match rx.try_recv() {
-                            Ok(m) => app.handle(m),
+                            Ok(msg) => {
+                                resized |= matches!(&msg, Msg::Input(Event::Resize(..)));
+                                app.handle(msg);
+                            }
                             Err(_) => break,
                         }
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            if resized {
+                // A tmux client switch can leave cells from the old frame.
+                term.autoresize()?;
+                term.clear()?;
             }
             app.tick = app.tick.wrapping_add(1);
             interrupt.store(false, Ordering::SeqCst);
