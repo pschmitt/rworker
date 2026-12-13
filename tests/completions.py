@@ -23,10 +23,10 @@ CASES = [
     ("rworker logs -f topic:cir agent:co", "rworker logs -f topic:cir agent:codex "),
     ("rworker logs -f topic:nix adhoc-t", "rworker logs -f topic:nix adhoc-test "),
     ("rworker logs -f topic:nix adhoc-test my", "rworker logs -f topic:nix adhoc-test myjob "),
-    ("rworker sync adhoc-test --compress-c", "rworker sync adhoc-test --compress-choice "),
-    ("rworker sync adhoc-test --compress-choice lz", "rworker sync adhoc-test --compress-choice lz4 "),
-    ("rworker cp --compress-c", "rworker cp --compress-choice "),
-    ("rworker cp --compress-choice zs", "rworker cp --compress-choice zstd "),
+    ("rworker sync adhoc-test --compress-a", "rworker sync adhoc-test --compress-alg "),
+    ("rworker sync adhoc-test --compress-alg lz", "rworker sync adhoc-test --compress-alg lz4 "),
+    ("rworker cp --compress-a", "rworker cp --compress-alg "),
+    ("rworker cp --compress-alg zs", "rworker cp --compress-alg zstd "),
 ]
 
 

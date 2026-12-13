@@ -61,7 +61,7 @@ fn interrupted() -> R {
 
 pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
     let (mut keep, mut keep_failed) = (false, false);
-    // `-z`/`--compress` and `--compress-choice`, for every --sync and
+    // `-z`/`--compress` and `--compress-alg`, for every --sync and
     // --fetch copy; only before CMD, whose own `-z` is left alone.
     let mut compress_flags: Vec<String> = Vec::new();
     let mut up_args: Vec<String> = vec!["--quiet-topic-warning".into()];
@@ -111,12 +111,12 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
                 i += 1;
             }
             "-z" | "--compress" => compress_flags.push(a.to_string()),
-            "--compress-choice" => {
+            "--compress-alg" => {
                 let v = args.get(i + 1).cloned().unwrap_or_default();
                 compress_flags.extend([a.to_string(), v]);
                 i += 1;
             }
-            s if s.starts_with("--compress-choice=") => compress_flags.push(s.to_string()),
+            s if s.starts_with("--compress-alg=") => compress_flags.push(s.to_string()),
             "--keep" => keep = true,
             "--keep-on-failure" => keep_failed = true,
             "--" => {
@@ -385,7 +385,7 @@ mod tests {
             "--fetch",
             "--compress",
             "-z",
-            "--compress-choice",
+            "--compress-alg",
             "--keep",
             "--keep-on-failure",
         ];

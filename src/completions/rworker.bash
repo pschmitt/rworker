@@ -93,7 +93,7 @@ _rworker() {
   elif [[ $COMP_CWORD -eq 2 && "$cur" != -* ]] && grep -q -E "^worker( .*)? ${action}( |\$)" <<< "$spec"
   then
     words=$(_rworker_workers)
-  elif [[ "$action" == cp && "$cur" != -* && "$prev" != --compress-choice ]]
+  elif [[ "$action" == cp && "$cur" != -* && "$prev" != --compress-alg ]]
   then
     if [[ "$cur" != *:* ]]
     then

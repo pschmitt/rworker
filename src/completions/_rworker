@@ -287,14 +287,14 @@ _rworker() {
     _normal
     return
   fi
-  # cp and sync: their flags, and the --compress-choice value, anywhere
+  # cp and sync: their flags, and the --compress-alg value, anywhere
   # between the positional arguments.
   if [[ "$action" == (cp|sync) ]]
   then
     local -a cflags choices
-    if [[ "${words[CURRENT-1]}" == --compress-choice ]]
+    if [[ "${words[CURRENT-1]}" == --compress-alg ]]
     then
-      choices=(${=${${(M)_rworker_spec_cache:#values compress-choice *}#values compress-choice }})
+      choices=(${=${${(M)_rworker_spec_cache:#values compress-alg *}#values compress-alg }})
       _describe -t values 'compression algorithm' choices
       return
     elif [[ "$PREFIX" == -* ]]

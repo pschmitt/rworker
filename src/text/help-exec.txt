@@ -1,5 +1,5 @@
 Usage: __ME__ exec [UP_OPTIONS] [--sync SRC[:DEST]]... [--fetch REMOTE[:LOCAL]]...
-          [-z] [--compress-choice ALGO] [--keep|--keep-on-failure] [--] CMD...
+          [-z] [--compress-alg ALGO] [--keep|--keep-on-failure] [--] CMD...
 
 One-shot build: create an ad-hoc worker, optionally copy directories to it,
 run CMD there as rworker (live output; its exit code becomes ours), copy
@@ -15,7 +15,7 @@ Status messages go to stderr, the command's output to stdout.
   -z, --compress         compress the --sync and --fetch transfers
                          (rsync -z: zstd where both ends have it, else
                          zlib)
-  --compress-choice ALGO zstd, lz4, zlibx, zlib or gzip; implies -z
+  --compress-alg ALGO    zstd, lz4, zlibx, zlib or gzip; implies -z
   --keep                 do not delete the worker
   --keep-on-failure      keep it only when CMD or a fetch fails (for
                          debugging)

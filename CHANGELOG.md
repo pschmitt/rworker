@@ -2,7 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
-- `cp`, `sync` and `exec` (for its `--sync` and `--fetch` copies) take `-z`/`--compress`: rsync then compresses the transfer, which helps with source trees and logs over a slow link. rsync picks zstd when both ends have it, else zlib (gzip); `--compress-choice ALGO` (`zstd`, `lz4`, `zlibx`, `zlib` or `gzip`) sets the algorithm and implies `--compress`. The bash and zsh completions now complete the flags of `cp` and `sync` (`--wait` included) instead of only files and workers.
+- `cp`, `sync` and `exec` (for its `--sync` and `--fetch` copies) take `-z`/`--compress`: rsync then compresses the transfer, which helps with source trees and logs over a slow link. rsync picks zstd when both ends have it, else zlib (gzip); `--compress-alg ALGO` (`zstd`, `lz4`, `zlibx`, `zlib` or `gzip`) sets the algorithm and implies `--compress`. The bash and zsh completions now complete the flags of `cp` and `sync` (`--wait` included) instead of only files and workers.
 
 - The terminal dashboard redraws the whole screen after a resize, including when a tmux client switch changes the pane size.
 

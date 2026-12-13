@@ -322,10 +322,11 @@ fn take_wait_anywhere(args: &[String]) -> (Vec<String>, Option<Option<u64>>) {
     (rest, wait)
 }
 
-/// The algorithms `--compress-choice` accepts; `gzip` is rsync's `zlib`.
-const COMPRESS_CHOICES: &[&str] = &["zstd", "lz4", "zlibx", "zlib", "gzip"];
+/// The algorithms `--compress-alg` accepts (rsync's `--compress-choice`);
+/// `gzip` is rsync's `zlib`.
+const COMPRESS_ALGS: &[&str] = &["zstd", "lz4", "zlibx", "zlib", "gzip"];
 
-/// `-z`/`--compress` and `--compress-choice ALGO` anywhere: the rsync
+/// `-z`/`--compress` and `--compress-alg ALGO` anywhere: the rsync
 /// options that compress the transfer (none without either flag). Without
 /// a choice rsync negotiates one: zstd where both ends have it, else zlib.
 pub(super) fn take_compress(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
@@ -334,16 +335,16 @@ pub(super) fn take_compress(args: &[String]) -> Result<(Vec<String>, Vec<String>
     let mut choice = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        let value = if arg == "--compress-choice" {
+        let value = if arg == "--compress-alg" {
             Some(args.next().cloned().unwrap_or_default())
         } else {
-            arg.strip_prefix("--compress-choice=").map(str::to_owned)
+            arg.strip_prefix("--compress-alg=").map(str::to_owned)
         };
         if let Some(value) = value {
-            if !COMPRESS_CHOICES.contains(&value.as_str()) {
+            if !COMPRESS_ALGS.contains(&value.as_str()) {
                 return Err(format!(
-                    "--compress-choice needs one of: {}",
-                    COMPRESS_CHOICES.join(", ")
+                    "--compress-alg needs one of: {}",
+                    COMPRESS_ALGS.join(", ")
                 ));
             }
             compress = true;
@@ -565,24 +566,24 @@ mod ssh_wait_tests {
     }
 
     #[test]
-    fn compress_choice_implies_compress_and_maps_gzip_to_zlib() {
+    fn compress_alg_implies_compress_and_maps_gzip_to_zlib() {
         let strings = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            take_compress(&strings(&["--compress-choice", "gzip", "w:a", "b"])),
+            take_compress(&strings(&["--compress-alg", "gzip", "w:a", "b"])),
             Ok((
                 strings(&["w:a", "b"]),
                 strings(&["--compress", "--compress-choice=zlib"])
             ))
         );
         assert_eq!(
-            take_compress(&strings(&["w", "src", "-z", "--compress-choice=lz4"])),
+            take_compress(&strings(&["w", "src", "-z", "--compress-alg=lz4"])),
             Ok((
                 strings(&["w", "src"]),
                 strings(&["--compress", "--compress-choice=lz4"])
             ))
         );
-        assert!(take_compress(&strings(&["--compress-choice", "brotli", "w"])).is_err());
-        assert!(take_compress(&strings(&["w", "--compress-choice"])).is_err());
+        assert!(take_compress(&strings(&["--compress-alg", "brotli", "w"])).is_err());
+        assert!(take_compress(&strings(&["w", "--compress-alg"])).is_err());
     }
 
     #[test]
