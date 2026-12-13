@@ -93,7 +93,7 @@ _rworker() {
   elif [[ $COMP_CWORD -eq 2 && "$cur" != -* ]] && grep -q -E "^worker( .*)? ${action}( |\$)" <<< "$spec"
   then
     words=$(_rworker_workers)
-  elif [[ "$action" == cp ]]
+  elif [[ "$action" == cp && "$cur" != -* && "$prev" != --compress-choice ]]
   then
     if [[ "$cur" != *:* ]]
     then
@@ -101,7 +101,7 @@ _rworker() {
       compopt -o nospace 2>/dev/null
     fi
     return
-  elif [[ "$action" == sync && $COMP_CWORD -eq 3 ]]
+  elif [[ "$action" == sync && $COMP_CWORD -eq 3 && "$cur" != -* ]]
   then
     mapfile -t COMPREPLY < <(compgen -d -- "$cur")
     return

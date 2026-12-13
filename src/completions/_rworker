@@ -287,6 +287,28 @@ _rworker() {
     _normal
     return
   fi
+  # cp and sync: their flags, and the --compress-choice value, anywhere
+  # between the positional arguments.
+  if [[ "$action" == (cp|sync) ]]
+  then
+    local -a cflags choices
+    if [[ "${words[CURRENT-1]}" == --compress-choice ]]
+    then
+      choices=(${=${${(M)_rworker_spec_cache:#values compress-choice *}#values compress-choice }})
+      _describe -t values 'compression algorithm' choices
+      return
+    elif [[ "$PREFIX" == -* ]]
+    then
+      local cline
+      for cline in "${(@M)_rworker_spec_cache:#flag $action *}"
+      do
+        cline="${cline#flag $action }"
+        cflags+=("${${cline%% *}%%=*}:${cline#* }")
+      done
+      _describe -t flags 'option' cflags
+      return
+    fi
+  fi
   # cp: NAME:PATH on one side, local files on the other.
   if [[ "$action" == cp ]]
   then

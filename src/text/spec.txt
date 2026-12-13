@@ -127,6 +127,9 @@ flag exec --disk=size volume size in GiB
 flag exec --scratch scratch host, may live up to 7 days
 flag exec --sync=path copy a directory to the worker first (SRC[:DEST])
 flag exec --fetch=path copy a path back afterwards (REMOTE[:LOCAL])
+flag exec --compress compress the --sync and --fetch transfers (rsync -z)
+flag exec -z short for --compress
+flag exec --compress-choice=compress-choice compression algorithm (implies --compress; default: rsync picks zstd, else zlib)
 flag exec --keep keep the worker afterwards
 flag exec --keep-on-failure keep the worker if the command fails
 flag ssh --wait wait until the worker accepts SSH
@@ -185,6 +188,7 @@ values flavor s1.large s1.xlarge s1.2xlarge
 values setup-topic nix nix-cache nix-builder niks3-token register-log-file netbird tailscale
 values setup-nix-topic cache auth builder upload-blob
 values profile standard browser-daemon large-builder gh-aarch64 gh-x86_64 gl-x86_64 gl-x86_64-lease
+values compress-choice zstd lz4 zlibx zlib gzip
 values size 100 150 250 500
 values path
 values pool
@@ -214,4 +218,10 @@ flag image --project=project set the OpenStack image owner project
 
 flag sync --wait wait until the worker accepts SSH
 flag cp --wait wait until the worker accepts SSH
+flag sync --compress compress the transfer (rsync -z)
+flag sync -z short for --compress
+flag sync --compress-choice=compress-choice compression algorithm (implies --compress; default: rsync picks zstd, else zlib)
+flag cp --compress compress the transfer (rsync -z)
+flag cp -z short for --compress
+flag cp --compress-choice=compress-choice compression algorithm (implies --compress; default: rsync picks zstd, else zlib)
 flag start --wait wait until the worker accepts SSH

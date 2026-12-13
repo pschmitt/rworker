@@ -61,6 +61,9 @@ fn interrupted() -> R {
 
 pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
     let (mut keep, mut keep_failed) = (false, false);
+    // `-z`/`--compress` and `--compress-choice`, for every --sync and
+    // --fetch copy; only before CMD, whose own `-z` is left alone.
+    let mut compress_flags: Vec<String> = Vec::new();
     let mut up_args: Vec<String> = vec!["--quiet-topic-warning".into()];
     let (mut syncs, mut fetches): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     let mut cmd: Vec<String> = Vec::new();
@@ -107,6 +110,13 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
                 }
                 i += 1;
             }
+            "-z" | "--compress" => compress_flags.push(a.to_string()),
+            "--compress-choice" => {
+                let v = args.get(i + 1).cloned().unwrap_or_default();
+                compress_flags.extend([a.to_string(), v]);
+                i += 1;
+            }
+            s if s.starts_with("--compress-choice=") => compress_flags.push(s.to_string()),
             "--keep" => keep = true,
             "--keep-on-failure" => keep_failed = true,
             "--" => {
@@ -125,6 +135,13 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         }
         i += 1;
     }
+    let compress = match super::files::take_compress(&compress_flags) {
+        Ok((_, compress)) => compress,
+        Err(e) => {
+            ctx.err(&e);
+            return Err(Fail(2));
+        }
+    };
     if cmd.is_empty() {
         ctx.err("Missing command");
         crate::help::show(ctx, "exec");
@@ -164,6 +181,7 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         if !dest.is_empty() {
             a.push(dest);
         }
+        a.extend(compress.iter().cloned());
         ctx.json.set(true);
         let r = {
             // `> /dev/null`: the sync's own JSON line is not ours.
@@ -277,7 +295,9 @@ pub fn cmd_exec(ctx: &Ctx, args: &[String]) -> R {
         let code = proc::run(
             ctx,
             Command::new("rsync")
-                .args(["-a", "-e"])
+                .arg("-a")
+                .args(&compress)
+                .arg("-e")
                 .arg(state::rsync_e(&opts))
                 .arg(format!("{login}:{remote_path}"))
                 .arg(&local),
@@ -360,7 +380,15 @@ mod tests {
     /// and agree on whether a value follows.
     #[test]
     fn exec_flags_other_than_its_own_are_up_flags() {
-        let own = ["--sync", "--fetch", "--keep", "--keep-on-failure"];
+        let own = [
+            "--sync",
+            "--fetch",
+            "--compress",
+            "-z",
+            "--compress-choice",
+            "--keep",
+            "--keep-on-failure",
+        ];
         let mut shared = 0;
         for (name, takes_value) in help::flags("exec") {
             if own.contains(&name) {

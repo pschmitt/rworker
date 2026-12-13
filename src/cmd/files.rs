@@ -322,8 +322,58 @@ fn take_wait_anywhere(args: &[String]) -> (Vec<String>, Option<Option<u64>>) {
     (rest, wait)
 }
 
+/// The algorithms `--compress-choice` accepts; `gzip` is rsync's `zlib`.
+const COMPRESS_CHOICES: &[&str] = &["zstd", "lz4", "zlibx", "zlib", "gzip"];
+
+/// `-z`/`--compress` and `--compress-choice ALGO` anywhere: the rsync
+/// options that compress the transfer (none without either flag). Without
+/// a choice rsync negotiates one: zstd where both ends have it, else zlib.
+pub(super) fn take_compress(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut rest = Vec::new();
+    let mut compress = false;
+    let mut choice = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--compress-choice" {
+            Some(args.next().cloned().unwrap_or_default())
+        } else {
+            arg.strip_prefix("--compress-choice=").map(str::to_owned)
+        };
+        if let Some(value) = value {
+            if !COMPRESS_CHOICES.contains(&value.as_str()) {
+                return Err(format!(
+                    "--compress-choice needs one of: {}",
+                    COMPRESS_CHOICES.join(", ")
+                ));
+            }
+            compress = true;
+            choice = Some(if value == "gzip" {
+                "zlib".to_owned()
+            } else {
+                value
+            });
+        } else if matches!(arg.as_str(), "-z" | "--compress") {
+            compress = true;
+        } else {
+            rest.push(arg.clone());
+        }
+    }
+    let mut rsync = Vec::new();
+    if compress {
+        rsync.push("--compress".to_owned());
+    }
+    if let Some(choice) = choice {
+        rsync.push(format!("--compress-choice={choice}"));
+    }
+    Ok((rest, rsync))
+}
+
 pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
-    let (args, wait) = take_wait_anywhere(args);
+    let (args, compress) = take_compress(args).map_err(|e| {
+        ctx.err(&e);
+        Fail(2)
+    })?;
+    let (args, wait) = take_wait_anywhere(&args);
     let target = args.first().cloned().unwrap_or_default();
     let src = args.get(1).cloned().unwrap_or_default();
     let mut dest = args.get(2).cloned().unwrap_or_default();
@@ -375,7 +425,9 @@ pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
                 "--exclude",
                 ".direnv/",
             ])
-            .args(["--exclude", "/result", "-e"])
+            .args(["--exclude", "/result"])
+            .args(&compress)
+            .arg("-e")
             .arg(state::rsync_e(&opts))
             .arg(&src_dir)
             .arg(format!("{user}@{ip}:{dest}/")),
@@ -432,7 +484,11 @@ pub fn is_remote_spec(s: &str) -> bool {
 }
 
 pub fn cmd_cp(ctx: &Ctx, args: &[String]) -> R {
-    let (args, wait) = take_wait(args);
+    let (args, compress) = take_compress(args).map_err(|e| {
+        ctx.err(&e);
+        Fail(2)
+    })?;
+    let (args, wait) = take_wait(&args);
     let src = args.first().cloned().unwrap_or_default();
     let dst = args.get(1).cloned().unwrap_or_default();
     if src.is_empty() || dst.is_empty() || args.get(2).is_some_and(|a| !a.is_empty()) {
@@ -463,7 +519,9 @@ pub fn cmd_cp(ctx: &Ctx, args: &[String]) -> R {
     let opts = state::ssh_opts(ctx, &t.name);
     let spec = format!("{user}@{ip}:{path}");
     let mut cmd = Command::new("rsync");
-    cmd.args(["-a", "--partial", "-e"])
+    cmd.args(["-a", "--partial"])
+        .args(&compress)
+        .arg("-e")
         .arg(state::rsync_e(&opts));
     if down {
         cmd.arg(&spec).arg(&local);
@@ -487,7 +545,45 @@ pub fn cmd_cp(ctx: &Ctx, args: &[String]) -> R {
 
 #[cfg(test)]
 mod ssh_wait_tests {
-    use super::{safe_sync_dest, take_wait, take_wait_anywhere};
+    use super::{safe_sync_dest, take_compress, take_wait, take_wait_anywhere};
+
+    #[test]
+    fn compress_is_taken_anywhere() {
+        let strings = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            take_compress(&strings(&["-z", "w:a", "b"])),
+            Ok((strings(&["w:a", "b"]), strings(&["--compress"])))
+        );
+        assert_eq!(
+            take_compress(&strings(&["w", "src", "--compress", "--wait"])),
+            Ok((strings(&["w", "src", "--wait"]), strings(&["--compress"])))
+        );
+        assert_eq!(
+            take_compress(&strings(&["w", "src"])),
+            Ok((strings(&["w", "src"]), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn compress_choice_implies_compress_and_maps_gzip_to_zlib() {
+        let strings = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            take_compress(&strings(&["--compress-choice", "gzip", "w:a", "b"])),
+            Ok((
+                strings(&["w:a", "b"]),
+                strings(&["--compress", "--compress-choice=zlib"])
+            ))
+        );
+        assert_eq!(
+            take_compress(&strings(&["w", "src", "-z", "--compress-choice=lz4"])),
+            Ok((
+                strings(&["w", "src"]),
+                strings(&["--compress", "--compress-choice=lz4"])
+            ))
+        );
+        assert!(take_compress(&strings(&["--compress-choice", "brotli", "w"])).is_err());
+        assert!(take_compress(&strings(&["w", "--compress-choice"])).is_err());
+    }
 
     #[test]
     fn sync_takes_wait_after_the_source_too() {

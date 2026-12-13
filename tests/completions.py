@@ -23,6 +23,10 @@ CASES = [
     ("rworker logs -f topic:cir agent:co", "rworker logs -f topic:cir agent:codex "),
     ("rworker logs -f topic:nix adhoc-t", "rworker logs -f topic:nix adhoc-test "),
     ("rworker logs -f topic:nix adhoc-test my", "rworker logs -f topic:nix adhoc-test myjob "),
+    ("rworker sync adhoc-test --compress-c", "rworker sync adhoc-test --compress-choice "),
+    ("rworker sync adhoc-test --compress-choice lz", "rworker sync adhoc-test --compress-choice lz4 "),
+    ("rworker cp --compress-c", "rworker cp --compress-choice "),
+    ("rworker cp --compress-choice zs", "rworker cp --compress-choice zstd "),
 ]
 
 
@@ -49,7 +53,7 @@ def run_shell(shell, capture):
         mock = (
             "rworker() { case \"$1\" in "
             f"__spec) cat {spec} ;; "
-            "__action) case \"$2\" in ls|machines|nodes|instances) echo machines ;; logs) echo logs ;; esac ;; "
+            "__action) case \"$2\" in ls|machines|nodes|instances) echo machines ;; logs) echo logs ;; cp|sync) echo \"$2\" ;; esac ;; "
             "__values) case \"$2\" in topic-re) printf 'circus build pool\\tworker\\n' ;; "
             "agent-re) printf 'codex\\tworker\\n' ;; id-re) printf 'codex:abc\\tworker\\n' ;; esac ;; "
             "__workers) printf 'adhoc-test\\tworker\\n' ;; __jobs) printf 'myjob\\n' ;; esac; }\n"

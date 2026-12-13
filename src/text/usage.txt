@@ -49,9 +49,9 @@ Actions:
                        -L/-A and a command go straight to ssh
   ssh --create [-l USER] [UP_OPTIONS]
                        create a worker and log in (same as up --ssh)
-  sync [USER@]NAME SRC [DEST]
+  sync [-z] [USER@]NAME SRC [DEST]
                        rsync SRC to the worker (default ~/SRC basename)
-  cp [USER@]NAME:REMOTE LOCAL | cp LOCAL [USER@]NAME:REMOTE
+  cp [-z] [USER@]NAME:REMOTE LOCAL | cp [-z] LOCAL [USER@]NAME:REMOTE
                        copy files or directories from/to a worker
   setup nix NAME [--no-cache] [--no-auth] [--auth-host HOST] [--dry-run]
                        get the worker ready to use this host's Nix: the S3

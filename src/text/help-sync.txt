@@ -1,8 +1,13 @@
-Usage: __ME__ sync [--wait [SECONDS]] [USER@]NAME SRC [DEST]
+Usage: __ME__ sync [--wait [SECONDS]] [-z] [--compress-choice ALGO] [USER@]NAME SRC [DEST]
 
 rsync the directory SRC to the worker (DEST defaults to SRC's basename in
 the user's home). Mirrors with --delete and skips the root target/ build
 directory, .direnv/ and result. Nested target/ directories are included.
+
+-z, --compress compresses the transfer (rsync -z); it helps with text over a
+slow link, not with files that are already compressed. rsync picks zstd when
+both ends have it, else zlib (gzip); --compress-choice ALGO (zstd, lz4,
+zlibx, zlib or gzip) sets it and implies --compress.
 
 --wait retries until the worker accepts SSH; optional SECONDS sets a timeout.
 Without a timeout, interrupt it with Ctrl-C.

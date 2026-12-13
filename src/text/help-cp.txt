@@ -1,5 +1,5 @@
-Usage: __ME__ cp [--wait [SECONDS]] [USER@]NAME:REMOTE LOCAL
-       __ME__ cp LOCAL [USER@]NAME:REMOTE
+Usage: __ME__ cp [--wait [SECONDS]] [-z] [--compress-choice ALGO] [USER@]NAME:REMOTE LOCAL
+       __ME__ cp [-z] LOCAL [USER@]NAME:REMOTE
 
 Copy a file or directory from a worker to this host, or the other way
 round, like scp but with rsync (directories without -r, resumable, pinned
@@ -9,6 +9,11 @@ Examples:
   __ME__ cp adhoc-1234abcd:rbw/target/release/rbw ./rbw
   __ME__ cp adhoc-1234abcd:build/logs/ ./logs/
   __ME__ cp ./patch.diff pschmitt@adhoc-1234abcd:/tmp/
+
+-z, --compress compresses the transfer (rsync -z); it helps with text over a
+slow link, not with files that are already compressed. rsync picks zstd when
+both ends have it, else zlib (gzip); --compress-choice ALGO (zstd, lz4,
+zlibx, zlib or gzip) sets it and implies --compress.
 
 --wait retries until the worker accepts SSH; optional SECONDS sets a timeout.
 Without a timeout, interrupt it with Ctrl-C.
