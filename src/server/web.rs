@@ -3,7 +3,7 @@
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Request, State, ws::WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -17,6 +17,7 @@ use tower_http::compression::CompressionLayer;
 
 mod creates;
 mod log_stream;
+mod oidc;
 mod terminal;
 
 const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
@@ -67,6 +68,7 @@ pub(super) fn routes(router: Router<PathBuf>) -> Router<PathBuf> {
     if std::env::var_os("RWORKER_WEB_TOKEN_FILE").is_none() {
         return router;
     }
+    oidc::init();
     let console = pages()
         .layer(CompressionLayer::new().gzip(true).br(true))
         .merge(sockets());
@@ -86,9 +88,13 @@ fn sockets() -> Router<PathBuf> {
 /// Assets and JSON replies, compressed when the browser accepts it.
 fn pages() -> Router<PathBuf> {
     Router::new()
+        .merge(oidc::routes())
         .route(
             "/",
-            get(|headers: HeaderMap| async move {
+            get(|uri: Uri, headers: HeaderMap| async move {
+                if let Some(redirect) = sign_in_redirect(&headers, &uri) {
+                    return redirect;
+                }
                 asset(
                     &headers,
                     "text/html; charset=utf-8",
@@ -98,7 +104,10 @@ fn pages() -> Router<PathBuf> {
         )
         .route(
             "/terminal",
-            get(|headers: HeaderMap| async move {
+            get(|uri: Uri, headers: HeaderMap| async move {
+                if let Some(redirect) = sign_in_redirect(&headers, &uri) {
+                    return redirect;
+                }
                 asset(
                     &headers,
                     "text/html; charset=utf-8",
@@ -453,7 +462,13 @@ fn binary(headers: &HeaderMap, content_type: &'static str, body: &'static [u8]) 
         .into_response()
 }
 
-fn reply(status: StatusCode, data: Value) -> Response {
+fn reply(status: StatusCode, mut data: Value) -> Response {
+    // Tells the frontend where to sign in, instead of asking for a token.
+    if status == StatusCode::UNAUTHORIZED
+        && let (Some(login), Some(object)) = (oidc::login_path(), data.as_object_mut())
+    {
+        object.insert("login".to_owned(), json!(login));
+    }
     (
         status,
         [
@@ -471,10 +486,12 @@ fn failure((status, message): Failure) -> Response {
 
 async fn session(headers: HeaderMap) -> Response {
     match authorized(&headers) {
-        Ok(()) => reply(
-            StatusCode::OK,
-            json!({"data": {"signOutUrl": std::env::var("RWORKER_WEB_SIGN_OUT_URL").ok()}}),
-        ),
+        Ok(()) => {
+            let sign_out = oidc::session_user(&headers)
+                .and(oidc::sign_out_url())
+                .or_else(|| std::env::var("RWORKER_WEB_SIGN_OUT_URL").ok());
+            reply(StatusCode::OK, json!({"data": {"signOutUrl": sign_out}}))
+        }
         Err(error) => failure(error),
     }
 }
@@ -493,7 +510,20 @@ fn authorized(headers: &HeaderMap) -> Result<(), Failure> {
             ))
         };
     }
+    // A console session from the built-in OpenID Connect sign-in.
+    if let Some(result) = oidc::session_check(headers) {
+        return result;
+    }
     bearer_authorized(headers)
+}
+
+/// Page loads without credentials go to the sign-in; the API answers 401.
+fn sign_in_redirect(headers: &HeaderMap, uri: &Uri) -> Option<Response> {
+    if !oidc::enabled() {
+        return None;
+    }
+    matches!(authorized(headers), Err((StatusCode::UNAUTHORIZED, _)))
+        .then(|| oidc::login_redirect(&oidc::target_of(uri)))
 }
 
 fn bearer_authorized(headers: &HeaderMap) -> Result<(), Failure> {

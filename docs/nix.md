@@ -202,3 +202,71 @@ entry. Use the CLI for local file transfers and image workflows.
 
 The HTML, styles and scripts are embedded in the rworker binary and the browser
 loads them from the controller.
+
+### Sign-in with OpenID Connect
+
+The console can sign people in itself, so it needs no authenticating reverse
+proxy in front of it. It is a confidential client of an OpenID Connect
+provider (Kanidm, Keycloak, Authentik, ...) and uses the authorization code
+flow with PKCE (S256), `state` and `nonce`, with the endpoints found at
+`<issuer>/.well-known/openid-configuration`. The ID token is verified against
+the provider's keys (ES256 and RS256, among others), its issuer, audience,
+expiry and nonce.
+
+Register the console at the provider as a confidential client with:
+
+| Setting | Value |
+| --- | --- |
+| Redirect (callback) URL | `https://control.example.com/auth/callback`: the public console origin (`RWORKER_WEB_ORIGIN`) plus `/auth/callback`. It is never derived from the `Host` header |
+| Scopes | `openid`, `profile` and, for group checks, a scope that puts the group names in the `groups` claim (Kanidm: `groups_name`) |
+| Client authentication | the client secret, in the HTTP Basic header (`client_secret_basic`) |
+| Signing algorithm | ES256 (Kanidm's default) or RS256 |
+| Logout (optional) | If the provider lists an `end_session_endpoint`, the console sends the browser there with `client_id` and `post_logout_redirect_uri=https://control.example.com/auth/signed-out`; register that URL where the provider requires it |
+
+The controller reads these environment variables (the NixOS module sets them
+from `services.rworker.web.oidc`). Setting `RWORKER_WEB_OIDC_ISSUER_URL`
+turns sign-in on.
+
+| Variable | Meaning |
+| --- | --- |
+| `RWORKER_WEB_OIDC_ISSUER_URL` | Issuer URL, for example `https://id.example.com/oauth2/openid/rworker`. HTTPS, or plain HTTP to the local host |
+| `RWORKER_WEB_OIDC_CLIENT_ID` or `RWORKER_WEB_OIDC_CLIENT_ID_FILE` | The client ID, or a file holding it |
+| `RWORKER_WEB_OIDC_CLIENT_SECRET_FILE` | File holding the client secret. The secret itself never goes into an environment variable or an argument |
+| `RWORKER_WEB_OIDC_ALLOWED_USERS` | Users (the ID token's `preferred_username`) who may use the console, separated by commas or spaces |
+| `RWORKER_WEB_OIDC_ALLOWED_GROUPS` | Groups (the `groups` claim) whose members may use the console, separated by commas or spaces |
+| `RWORKER_WEB_OIDC_SCOPES` | Scopes to request, separated by spaces. Default `openid profile groups_name` |
+| `RWORKER_WEB_OIDC_SESSION_SECONDS` | How long a sign-in lasts, 60 to 2592000. Default 43200 (12 hours) |
+| `RWORKER_WEB_OIDC_SESSION_KEY_FILE` | File with the key (at least 32 characters) that signs the cookies. Without it a key is generated into `$STATE_DIRECTORY/web-session.key` (mode 0600) on first use and kept, so sessions survive restarts |
+| `RWORKER_WEB_ORIGIN` | The console's public origin, as for the other console modes. Required |
+
+At least one of the allowed users and groups is required: without either,
+nobody may sign in (and the console says so in its log). A user is allowed if
+they are listed or in a listed group. A name matches with or without its
+domain: `alice` and `alice@id.example.com` are the same person, as are
+`admins` and `admins@id.example.com`, so it does not matter whether the
+provider sends short or qualified names (Kanidm's `groups_name` scope gives
+short ones). Changing the lists, or the client ID, ends all sessions.
+
+The routes of the sign-in, all on the console origin:
+
+| Path | |
+| --- | --- |
+| `/auth/login` | Starts a login. `?return=/path` is where to land afterwards; only paths of this console are accepted, anything else becomes `/` |
+| `/auth/callback` | The provider's redirect target. Verifies the login, checks who may sign in and sets the session cookie |
+| `/auth/logout` | Clears the session cookie and goes to the provider's `end_session_endpoint`, if it has one, else to `/auth/signed-out`. The console's *Sign out* link points here |
+| `/auth/signed-out` | A page saying you are signed out |
+
+The session is a signed cookie (`__Host-rworker_session`: `Secure`, `HttpOnly`,
+`SameSite=Lax`, no `Domain`) with an expiry. The half-finished login travels in
+a second signed cookie that lives ten minutes, so nothing is kept on the
+controller. Opening `/` or `/terminal` without a session redirects to the
+sign-in; the `/v1/ui/` calls and WebSockets answer 401, and the console then
+navigates to `/auth/login` by itself. A request that carries the cookie and an
+`Origin` header of another site is refused.
+
+Everything else keeps working: with sign-in on, the trusted proxy header
+(`web.proxyUser`) and the operator token still authorize requests, and the
+`/v1/automation/` endpoints are unchanged and use their own bearer token.
+Without `RWORKER_WEB_OIDC_ISSUER_URL` nothing changes at all. The controller
+needs `curl` on its `PATH` for the calls to the provider, and reaches the
+provider on every login and refreshes the keys at least every ten minutes.

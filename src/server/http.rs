@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     format!(
         "\"{}\"",
         value
@@ -19,7 +19,7 @@ fn quoted(value: &str) -> String {
 }
 
 /// Credentials travel in these calls: `https`, or `http` to the local host.
-fn transport_allowed(url: &str) -> bool {
+pub(super) fn transport_allowed(url: &str) -> bool {
     if url.starts_with("https://") {
         return true;
     }

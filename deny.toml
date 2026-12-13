@@ -9,6 +9,11 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # Timing leak of RSA private-key operations (Marvin). openidconnect uses
+    # the `rsa` crate only to verify RS256 signatures with a public key.
+    { id = "RUSTSEC-2023-0071", reason = "only public-key signature verification" },
+]
 
 [bans]
 multiple-versions = "warn"
@@ -32,6 +37,10 @@ exceptions = [
     { name = "alloc-no-stdlib", allow = ["BSD-3-Clause"] },
     { name = "alloc-stdlib", allow = ["BSD-3-Clause"] },
     { name = "brotli", allow = ["BSD-3-Clause"] },
+    # EdDSA verification of the console's OpenID Connect sign-in (openidconnect).
+    { name = "curve25519-dalek", allow = ["BSD-3-Clause"] },
+    { name = "ed25519-dalek", allow = ["BSD-3-Clause"] },
+    { name = "subtle", allow = ["BSD-3-Clause"] },
     # This crate itself.
     { name = "rworker", allow = ["GPL-3.0-only"] },
 ]

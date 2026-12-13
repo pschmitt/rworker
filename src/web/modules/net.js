@@ -21,6 +21,18 @@ let refreshAgain = false;
 
 let lastSearchView = "";
 
+/** Sends the browser to the sign-in, back to this page afterwards. Returns
+ * false when it just did, so a session the server keeps refusing cannot loop. */
+function signIn(login) {
+  const now = Date.now();
+  let last = 0;
+  try { last = Number(sessionStorage.getItem("rworker.signin")) || 0; } catch { /* Storage disabled. */ }
+  if (now - last < 15000) return false;
+  try { sessionStorage.setItem("rworker.signin", String(now)); } catch { /* Storage disabled. */ }
+  location.assign(login + "?return=" + encodeURIComponent(location.pathname + location.search));
+  return true;
+}
+
 export async function request(path, data) {
   const access = state.token;
   // A hung controller must not leave `loading` set forever. Mutations run
@@ -52,8 +64,12 @@ export async function request(path, data) {
     throw new Error("Your sign-in session expired. Reload to sign in again.");
   }
   if (response.status === 401) {
+    // With built-in sign-in the controller names the login route: go there
+    // instead of asking for a token.
+    const body = await response.json().catch(() => ({}));
+    if (typeof body.login === "string" && signIn(body.login)) throw new Error("Redirecting to sign-in\u2026");
     if (state.token === access) lock();
-    throw new Error("Enter the console access token.");
+    throw new Error(body.login ? "Sign-in did not complete. Reload to try again." : "Enter the console access token.");
   }
   if (response.status === 304 && cached) {
     state.inventoryStale = cached.stale;
