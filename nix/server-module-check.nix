@@ -107,6 +107,19 @@ let
       builtins.filter (a: !a.assertion) (evaluateWith extra defaultApp).config.assertions
     );
   inherit (config.systemd) sockets services timers;
+  # The console's own OpenID Connect sign-in.
+  oidcWith = options: {
+    services.rworker.web.oidc = {
+      enable = true;
+      issuerUrl = "https://id.example.com/oauth2/openid/rworker";
+      clientId = "rworker";
+      clientSecretFile = "/run/secrets/rworker-oidc-secret";
+      allowedUsers = [ "alice" ];
+      allowedGroups = [ "operators" ];
+    }
+    // options;
+  };
+  oidcApi = (evaluateWith (oidcWith { }) defaultApp).config.systemd.services.rworker-inventory-api;
 in
 assert sockets.rworker-control.socketConfig.ListenStream == "/run/rworker-control.sock";
 assert sockets.rworker-control.socketConfig.Accept;
@@ -228,6 +241,52 @@ assert config.services.nginx.virtualHosts."runner.example.com".forceSSL;
 assert pkgs.lib.hasInfix "PermitListen 127.0.0.1:*" config.services.openssh.extraConfig;
 assert config.nix.distributedBuilds;
 assert (builtins.head config.nix.buildMachines).protocol == "ssh-ng";
+# Sign-in is off unless asked for: no variables, no credentials, no state.
+assert !(services.rworker-inventory-api.environment ? RWORKER_WEB_OIDC_ISSUER_URL);
+assert !(services.rworker-inventory-api.serviceConfig ? LoadCredential);
+assert !(services.rworker-inventory-api.serviceConfig ? StateDirectory);
+assert builtins.filter (nixpkgs.lib.hasInfix "web.oidc") (failures (oidcWith { })) == [ ];
+assert
+  oidcApi.environment.RWORKER_WEB_OIDC_ISSUER_URL == "https://id.example.com/oauth2/openid/rworker";
+assert oidcApi.environment.RWORKER_WEB_OIDC_CLIENT_ID == "rworker";
+assert oidcApi.environment.RWORKER_WEB_OIDC_ALLOWED_USERS == "alice";
+assert oidcApi.environment.RWORKER_WEB_OIDC_ALLOWED_GROUPS == "operators";
+assert oidcApi.environment.RWORKER_WEB_OIDC_SCOPES == "openid profile groups_name";
+# The secret reaches the service as a credential, never as a value or a store path.
+assert
+  oidcApi.environment.RWORKER_WEB_OIDC_CLIENT_SECRET_FILE
+  == "/run/credentials/rworker-inventory-api.service/oidc-client-secret";
+assert
+  oidcApi.serviceConfig.LoadCredential == [
+    "oidc-client-secret:/run/secrets/rworker-oidc-secret"
+  ];
+assert oidcApi.serviceConfig.StateDirectory == "rworker-web";
+assert builtins.any (package: package.pname or "" == "curl") oidcApi.path;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "needs allowedUsers or allowedGroups") (
+      failures (oidcWith {
+        allowedUsers = [ ];
+        allowedGroups = [ ];
+      })
+    )
+  ) == 1;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "must not be in the Nix store") (
+      failures (oidcWith {
+        clientSecretFile = "/nix/store/x-secret";
+      })
+    )
+  ) == 1;
+assert
+  builtins.length (
+    builtins.filter (nixpkgs.lib.hasInfix "needs an https issuerUrl") (
+      failures (oidcWith {
+        issuerUrl = "http://id.example.com";
+      })
+    )
+  ) == 1;
 pkgs.runCommand "rworker-server-module-check" { } ''
   test -e ${config.systemd.units."rworker-control.socket".unit}
   test -e ${config.systemd.units."rworker-control@.service".unit}

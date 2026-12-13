@@ -37,6 +37,8 @@ let
       "https://${cfg.api.https.serverName}"
     else
       null;
+  webOidc = cfg.web.enable && cfg.web.oidc.enable;
+  apiCredentials = "/run/credentials/rworker-inventory-api.service";
   webWorkerAccess =
     cfg.web.enable
     && cfg.web.operator != null
@@ -295,6 +297,58 @@ in
         type = lib.types.nullOr lib.types.str;
         default = null;
         description = "Console SSH public key. With identityFile set, provisioning also authorizes it on the console operator’s workers.";
+      };
+      oidc = {
+        enable = lib.mkEnableOption "OpenID Connect sign-in of the console itself, without an authenticating reverse proxy. The operator token and `proxyUser` keep working";
+        issuerUrl = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          example = "https://id.example.com/oauth2/openid/rworker";
+          description = "HTTPS issuer URL of the OpenID Connect provider. Its discovery document is read from `<issuerUrl>/.well-known/openid-configuration`. Register `<web origin>/auth/callback` as the redirect URL.";
+        };
+        clientId = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          example = "rworker";
+          description = "Client ID of the confidential client registered at the provider.";
+        };
+        clientSecretFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "/run/secrets/rworker-oidc-client-secret";
+          description = "Runtime file holding the client secret (never a Nix store path). It is handed to the service with systemd's `LoadCredential`, so the service user does not need to read the original.";
+        };
+        allowedUsers = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "alice" ];
+          description = "Users, by the ID token's `preferred_username`, who may use the console. With or without the domain (`alice` or `alice@id.example.com`). At least one user or group is required.";
+        };
+        allowedGroups = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "rworker-operators" ];
+          description = "Groups, from the ID token's `groups` claim, whose members may use the console. With or without the domain.";
+        };
+        scopes = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "openid"
+            "profile"
+            "groups_name"
+          ];
+          description = "Scopes to request. `groups_name` is Kanidm's scope for short group names in the `groups` claim; use the scope of your provider that adds groups.";
+        };
+        sessionSeconds = lib.mkOption {
+          type = lib.types.ints.between 60 2592000;
+          default = 43200;
+          description = "How long a sign-in lasts.";
+        };
+        sessionKeyFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Runtime file with the key (at least 32 characters) that signs the session cookies. Unset, the service generates one into its state directory (`/var/lib/rworker-web`) and keeps it, so sessions survive restarts.";
+        };
       };
     };
     api.https = lib.mkOption {
@@ -743,6 +797,12 @@ in
           secretPaths = {
             "web.tokenFile" = lib.optionalString cfg.web.enable cfg.web.tokenFile;
             "web.identityFile" = lib.optionalString (cfg.web.identityFile != null) cfg.web.identityFile;
+            "web.oidc.clientSecretFile" = lib.optionalString (
+              cfg.web.enable && cfg.web.oidc.enable && cfg.web.oidc.clientSecretFile != null
+            ) cfg.web.oidc.clientSecretFile;
+            "web.oidc.sessionKeyFile" = lib.optionalString (
+              cfg.web.enable && cfg.web.oidc.enable && cfg.web.oidc.sessionKeyFile != null
+            ) cfg.web.oidc.sessionKeyFile;
             "logCache.identityFile" = lib.optionalString (
               cfg.logCache.identityFile != null
             ) cfg.logCache.identityFile;
@@ -772,6 +832,22 @@ in
         {
           assertion = cfg.web.proxyUser == null || cfg.web.origin != null;
           message = "Trusted proxy authentication requires an explicitly configured web.origin.";
+        }
+        {
+          assertion =
+            !cfg.web.oidc.enable
+            || (
+              lib.hasPrefix "https://" cfg.web.oidc.issuerUrl
+              && cfg.web.oidc.clientId != ""
+              && cfg.web.oidc.clientSecretFile != null
+              && lib.hasPrefix "/" cfg.web.oidc.clientSecretFile
+            );
+          message = "services.rworker.web.oidc needs an https issuerUrl, a clientId and an absolute clientSecretFile.";
+        }
+        {
+          assertion =
+            !cfg.web.oidc.enable || cfg.web.oidc.allowedUsers != [ ] || cfg.web.oidc.allowedGroups != [ ];
+          message = "services.rworker.web.oidc needs allowedUsers or allowedGroups: without either nobody may sign in.";
         }
       ];
     })
@@ -830,10 +906,12 @@ in
             wantedBy = [ "multi-user.target" ];
             wants = [ "rworker-inventory.service" ] ++ lib.optional cfg.web.enable "rworker-control.socket";
             after = [ "rworker-inventory.service" ] ++ lib.optional cfg.web.enable "rworker-control.socket";
-            path = lib.optionals cfg.web.enable [
-              pkgs.coreutils
-              pkgs.openssh
-            ];
+            path =
+              lib.optionals cfg.web.enable [
+                pkgs.coreutils
+                pkgs.openssh
+              ]
+              ++ lib.optional webOidc pkgs.curl;
             environment =
               controlHostEnvironment
               // cacheEnvironment "rworker-inventory-api"
@@ -851,6 +929,18 @@ in
               }
               // lib.optionalAttrs (cfg.web.enable && cfg.web.signOutUrl != null) {
                 RWORKER_WEB_SIGN_OUT_URL = cfg.web.signOutUrl;
+              }
+              // lib.optionalAttrs webOidc {
+                RWORKER_WEB_OIDC_ISSUER_URL = cfg.web.oidc.issuerUrl;
+                RWORKER_WEB_OIDC_CLIENT_ID = cfg.web.oidc.clientId;
+                RWORKER_WEB_OIDC_CLIENT_SECRET_FILE = "${apiCredentials}/oidc-client-secret";
+                RWORKER_WEB_OIDC_ALLOWED_USERS = lib.concatStringsSep " " cfg.web.oidc.allowedUsers;
+                RWORKER_WEB_OIDC_ALLOWED_GROUPS = lib.concatStringsSep " " cfg.web.oidc.allowedGroups;
+                RWORKER_WEB_OIDC_SCOPES = lib.concatStringsSep " " cfg.web.oidc.scopes;
+                RWORKER_WEB_OIDC_SESSION_SECONDS = toString cfg.web.oidc.sessionSeconds;
+              }
+              // lib.optionalAttrs (webOidc && cfg.web.oidc.sessionKeyFile != null) {
+                RWORKER_WEB_OIDC_SESSION_KEY_FILE = "${apiCredentials}/oidc-session-key";
               }
               //
                 lib.optionalAttrs
@@ -882,6 +972,21 @@ in
                 RuntimeDirectory = "rworker-inventory-api";
                 RuntimeDirectoryMode = "0750";
                 UMask = if cfg.web.enable then "0077" else "0007";
+              }
+              // lib.optionalAttrs webOidc {
+                # The client secret (and the session key, if given) arrive as
+                # credentials; the generated session key is kept in the state
+                # directory.
+                LoadCredential = [
+                  "oidc-client-secret:${cfg.web.oidc.clientSecretFile}"
+                ]
+                ++ lib.optional (
+                  cfg.web.oidc.sessionKeyFile != null
+                ) "oidc-session-key:${cfg.web.oidc.sessionKeyFile}";
+                StateDirectory = "rworker-web";
+                StateDirectoryMode = "0700";
+              }
+              // {
                 Restart = "on-failure";
                 RestartSec = "5s";
                 ExecStart = command [

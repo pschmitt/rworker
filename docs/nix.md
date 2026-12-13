@@ -223,9 +223,9 @@ Register the console at the provider as a confidential client with:
 | Signing algorithm | ES256 (Kanidm's default) or RS256 |
 | Logout (optional) | If the provider lists an `end_session_endpoint`, the console sends the browser there with `client_id` and `post_logout_redirect_uri=https://control.example.com/auth/signed-out`; register that URL where the provider requires it |
 
-The controller reads these environment variables (the NixOS module sets them
-from `services.rworker.web.oidc`). Setting `RWORKER_WEB_OIDC_ISSUER_URL`
-turns sign-in on.
+The controller reads these environment variables. Setting
+`RWORKER_WEB_OIDC_ISSUER_URL` turns sign-in on. The NixOS module sets them from
+`services.rworker.web.oidc` (below).
 
 | Variable | Meaning |
 | --- | --- |
@@ -270,3 +270,42 @@ Everything else keeps working: with sign-in on, the trusted proxy header
 Without `RWORKER_WEB_OIDC_ISSUER_URL` nothing changes at all. The controller
 needs `curl` on its `PATH` for the calls to the provider, and reaches the
 provider on every login and refreshes the keys at least every ten minutes.
+
+With the NixOS module:
+
+```nix
+services.rworker.web = {
+  enable = true;
+  origin = "https://control.example.com";
+  tokenFile = "/run/secrets/rworker-web-token";
+  oidc = {
+    enable = true;
+    issuerUrl = "https://id.example.com/oauth2/openid/rworker";
+    clientId = "rworker";
+    clientSecretFile = "/run/secrets/rworker-oidc-client-secret";
+    allowedGroups = [ "rworker-operators" ];
+    # allowedUsers = [ "alice" ];
+  };
+};
+```
+
+| Option | Default | Environment variable |
+| --- | --- | --- |
+| `web.oidc.enable` | `false` | (the module sets the variables below only when on) |
+| `web.oidc.issuerUrl` | none | `RWORKER_WEB_OIDC_ISSUER_URL` |
+| `web.oidc.clientId` | none | `RWORKER_WEB_OIDC_CLIENT_ID` |
+| `web.oidc.clientSecretFile` | none | `RWORKER_WEB_OIDC_CLIENT_SECRET_FILE` |
+| `web.oidc.allowedUsers` | `[ ]` | `RWORKER_WEB_OIDC_ALLOWED_USERS` |
+| `web.oidc.allowedGroups` | `[ ]` | `RWORKER_WEB_OIDC_ALLOWED_GROUPS` |
+| `web.oidc.scopes` | `openid profile groups_name` | `RWORKER_WEB_OIDC_SCOPES` |
+| `web.oidc.sessionSeconds` | `43200` | `RWORKER_WEB_OIDC_SESSION_SECONDS` |
+| `web.oidc.sessionKeyFile` | none | `RWORKER_WEB_OIDC_SESSION_KEY_FILE` |
+
+The secret files are runtime paths (a module assertion refuses Nix store
+paths) and reach the console service through systemd's `LoadCredential`, so
+the service account does not need to read the originals. The module adds
+`curl` to the service, gives it the state directory `/var/lib/rworker-web`
+(mode 0700, for the generated session key) and requires an HTTPS `issuerUrl`
+and at least one allowed user or group. With sign-in on, `web.proxyUser` and
+`web.signOutUrl` can stay as they are: the console's sign-out link points to
+`/auth/logout` for signed-in sessions.
