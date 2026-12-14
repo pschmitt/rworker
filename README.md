@@ -74,6 +74,10 @@ From source: `cargo install --path .` (needs OpenSSH and rsync at run
 time). See [Nix](docs/nix.md) for the module's options, the overlay and the MCP
 server.
 
+The Home Assistant integration is `packages.<system>.rworker-home-assistant`, or
+`pkgs.home-assistant-custom-components.rworker` with `overlays.default`, for
+`services.home-assistant.customComponents`.
+
 ## Quick start
 
 ```sh

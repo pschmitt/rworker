@@ -33,6 +33,8 @@
           packages = {
             default = rworker;
             inherit rworker server-module;
+            # The Home Assistant integration (custom_components/rworker).
+            rworker-home-assistant = pkgs.callPackage ./nix/home-assistant-component.nix { };
             # The client alone, without the controller code.
             client = rworker.override { server = false; };
             rworker-mcp = rworker.mcp;
@@ -258,8 +260,12 @@
             removeAttrs self.checks.${system} [ "server-module-vm" ];
       });
 
-      overlays.default = _final: prev: {
+      overlays.default = final: prev: {
         rworker = packageFor prev;
+        # pkgs.home-assistant-custom-components.rworker
+        home-assistant-custom-components = prev.home-assistant-custom-components // {
+          rworker = final.callPackage ./nix/home-assistant-component.nix { };
+        };
       };
 
       nixosConfigurations.rworker = nixpkgs.lib.nixosSystem {
