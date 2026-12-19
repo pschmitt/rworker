@@ -22,6 +22,31 @@ in
 
   netboot.squashfsCompression = "zstd -Xcompression-level 6";
 
+  # Newer nixpkgs gives makeInitrdNG a `symlinks ? { }` argument, but
+  # callPackage fills it with the `symlinks` package, so netboot.nix's call
+  # (which does not pass it) breaks the initrd build ("expected a map").
+  # Pass it ourselves where the argument exists. Drop this once
+  # NixOS/nixpkgs#603137 is merged.
+  system.build.netbootRamdisk = lib.mkForce (
+    pkgs.makeInitrdNG (
+      {
+        inherit (config.boot.initrd) compressor compressorArgs;
+        prepend = [ "${build.initialRamdisk}/initrd" ];
+        contents = [
+          {
+            source = build.squashfsStore;
+            target = "/nix-store.squashfs";
+          }
+        ];
+      }
+      # pkgs.makeInitrdNG is a half-applied callPackage, so read the argument
+      # list from the file itself.
+      // lib.optionalAttrs (
+        lib.functionArgs (import "${pkgs.path}/pkgs/build-support/kernel/make-initrd-ng.nix") ? symlinks
+      ) { symlinks = { }; }
+    )
+  );
+
   # netboot also claims the image options for its kexec tarball; the disk
   # image is what we ship.
   system.build.image = lib.mkForce config.image.repart.image;

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The worker image builds with a nixpkgs that gives `makeInitrdNG` a `symlinks` argument (nixpkgs 26.11 after the merged `/usr` layout change). `callPackage` filled it with the `symlinks` package, so the netboot initrd failed with `invalid type: string ".../symlinks-1.4.3", expected a map`; `nix/worker/image.nix` now builds `netbootRamdisk` itself and passes `symlinks = { }` when the argument exists. Remove it once NixOS/nixpkgs#603137 is merged.
+
 - GitHub-hosted runner leases run Nix's OpenSSH (pinned by `flake.lock`) instead of the runner image's `/usr/sbin/sshd`, so they accept `ssh-mldsa44-ed25519` keys: Ubuntu 24.04 ships OpenSSH 9.6, which refuses them. The lease's sshd no longer uses PAM, so the agent marks the build user's account usable (`*` instead of the locked `!`) and starts sshd with the 64 MiB stack limit that `pam_limits` used to apply. The runtime check logs in with an ML-DSA key through this sshd. GitLab lease images already ship this OpenSSH.
 
 - The controller, the lease agent, `rworker up --ssh-key`, the console and the builder gateway's operator keys accept post-quantum `ssh-mldsa44-ed25519` public keys next to Ed25519 and RSA. The key is checked by its wire format (the ML-DSA-44 public key followed by the Ed25519 one) and the error messages and help texts name the type. The host keys of leases stay Ed25519.
