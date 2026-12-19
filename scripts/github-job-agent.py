@@ -713,14 +713,23 @@ def check_github_nix_builder(key, host_key, system, marker):
         f'let pkgs = (builtins.getFlake "github:NixOS/nixpkgs/{revision}").legacyPackages.{system}; '
         f'in pkgs.runCommand "{marker}-distributed" {{ }} "echo ready > $out"'
     )
-    # Nix starts `ssh` from PATH for the builder. The runner image's OpenSSH 9.6
-    # cannot use the ML-DSA key, so put Nix's OpenSSH first.
-    environment = {**os.environ, "PATH": f"{nix_openssh() / 'bin'}:{os.environ['PATH']}"}
+    # The runner's Nix daemon, not the client, starts `ssh` for a remote builder,
+    # with its own PATH. The runner image's OpenSSH 9.6 cannot use the ML-DSA
+    # key, so put Nix's OpenSSH first in the daemon's PATH.
+    dropin = Path("/etc/systemd/system/nix-daemon.service.d/rworker-ssh.conf")
+    path = f"{nix_openssh() / 'bin'}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    subprocess.run(privileged("install", "-d", str(dropin.parent)), check=True)
+    subprocess.run(
+        privileged("tee", str(dropin)), input=f'[Service]\nEnvironment="PATH={path}"\n',
+        text=True, stdout=subprocess.DEVNULL, check=True,
+    )
+    subprocess.run(privileged("systemctl", "daemon-reload"), check=True)
+    subprocess.run(privileged("systemctl", "restart", "nix-daemon.service"), check=True)
     output = subprocess.check_output(
         ["nix", "build", "--impure", "--max-jobs", "0", "--builders", builder,
          "--option", "builders-use-substitutes", "true", "--no-link", "--print-out-paths",
          "--expr", expression],
-        text=True, timeout=300, env=environment,
+        text=True, timeout=300,
     ).strip()
     if Path(output).read_text().strip() != "ready":
         raise RuntimeError("Distributed Nix build produced unexpected output")
