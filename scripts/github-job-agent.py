@@ -713,11 +713,14 @@ def check_github_nix_builder(key, host_key, system, marker):
         f'let pkgs = (builtins.getFlake "github:NixOS/nixpkgs/{revision}").legacyPackages.{system}; '
         f'in pkgs.runCommand "{marker}-distributed" {{ }} "echo ready > $out"'
     )
+    # Nix starts `ssh` from PATH for the builder. The runner image's OpenSSH 9.6
+    # cannot use the ML-DSA key, so put Nix's OpenSSH first.
+    environment = {**os.environ, "PATH": f"{nix_openssh() / 'bin'}:{os.environ['PATH']}"}
     output = subprocess.check_output(
         ["nix", "build", "--impure", "--max-jobs", "0", "--builders", builder,
          "--option", "builders-use-substitutes", "true", "--no-link", "--print-out-paths",
          "--expr", expression],
-        text=True, timeout=300,
+        text=True, timeout=300, env=environment,
     ).strip()
     if Path(output).read_text().strip() != "ready":
         raise RuntimeError("Distributed Nix build produced unexpected output")
