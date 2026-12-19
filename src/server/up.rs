@@ -80,7 +80,7 @@ impl<'a> Args<'a> {
                     // The keys become the worker login's authorized_keys:
                     // refuse options and extra lines from raw socket clients.
                     if !super::worker_ssh::valid_extra_public_key(value.trim()) {
-                        return Err("--ssh-key: expected an Ed25519 or RSA SSH public key".into());
+                        return Err("--ssh-key: expected an Ed25519, ML-DSA-44+Ed25519 or RSA SSH public key".into());
                     }
                     parsed.keys.push(value.trim())
                 }

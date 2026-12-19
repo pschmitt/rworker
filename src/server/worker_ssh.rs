@@ -18,10 +18,12 @@ pub(super) fn valid_public_key(key: &str) -> bool {
         return false;
     }
     let mut fields = key.split_ascii_whitespace();
-    matches!(fields.next(), Some("ssh-ed25519" | "ssh-rsa"))
-        && fields
-            .next()
-            .is_some_and(|encoded| STANDARD.decode(encoded).is_ok_and(|key| !key.is_empty()))
+    matches!(
+        fields.next(),
+        Some("ssh-ed25519" | "ssh-mldsa44-ed25519" | "ssh-rsa")
+    ) && fields
+        .next()
+        .is_some_and(|encoded| STANDARD.decode(encoded).is_ok_and(|key| !key.is_empty()))
 }
 
 pub(crate) use crate::ssh_key::valid_extra_public_key;
@@ -98,7 +100,7 @@ fn restricted_keys(text: &str, existing: &[&str]) -> Result<Vec<String>, String>
         let fields: Vec<&str> = line.split_ascii_whitespace().collect();
         fields
             .iter()
-            .position(|field| matches!(*field, "ssh-ed25519" | "ssh-rsa"))
+            .position(|field| matches!(*field, "ssh-ed25519" | "ssh-mldsa44-ed25519" | "ssh-rsa"))
             .and_then(|at| Some((fields[at].to_owned(), (*fields.get(at + 1)?).to_owned())))
     };
     let mut seen: Vec<(String, String)> = existing.iter().filter_map(|key| blob(key)).collect();
@@ -768,6 +770,52 @@ mod operator_key_tests {
         assert!(!super::valid_extra_public_key(
             "ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
         ));
+    }
+
+    /// An `ssh-mldsa44-ed25519` line: the key type and one string holding the
+    /// 1312-byte ML-DSA-44 key followed by the 32-byte Ed25519 one.
+    fn mldsa_key(kind: &str, key_len: usize) -> String {
+        let name = b"ssh-mldsa44-ed25519";
+        let mut blob = (name.len() as u32).to_be_bytes().to_vec();
+        blob.extend_from_slice(name);
+        blob.extend_from_slice(&(key_len as u32).to_be_bytes());
+        blob.extend(std::iter::repeat_n(7u8, key_len));
+        format!("{kind} {} pq@host", STANDARD.encode(blob))
+    }
+
+    #[test]
+    fn accepts_mldsa44_ed25519_keys() {
+        let key = mldsa_key("ssh-mldsa44-ed25519", 1344);
+        assert!(super::valid_extra_public_key(&key));
+        assert!(super::valid_public_key(&key));
+        // Wrong key length, wrong type, a type that disagrees with the blob.
+        assert!(!super::valid_extra_public_key(&mldsa_key(
+            "ssh-mldsa44-ed25519",
+            32
+        )));
+        assert!(!super::valid_extra_public_key(&mldsa_key(
+            "ssh-mldsa44-ed25519",
+            1343
+        )));
+        assert!(!super::valid_extra_public_key(&mldsa_key(
+            "ssh-ed25519",
+            1344
+        )));
+        assert!(!super::valid_extra_public_key(&format!("{key}\n{key}")));
+    }
+
+    #[test]
+    fn operator_keys_may_be_mldsa44_ed25519() {
+        let key = mldsa_key("ssh-mldsa44-ed25519", 1344);
+        let keys = restricted_keys(&key, &[]).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].contains(" ssh-mldsa44-ed25519 "));
+        // The same key behind an options prefix counts as already present.
+        assert!(
+            restricted_keys(&key, &[keys[0].as_str()])
+                .unwrap()
+                .is_empty()
+        );
         assert!(!super::valid_extra_public_key(
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\nssh-rsa YWJj"
         ));

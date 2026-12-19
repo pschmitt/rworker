@@ -674,7 +674,7 @@ fn up_attempt(
                     return Err(Fail(2));
                 };
                 if !crate::ssh_key::valid_extra_public_key(key.trim()) {
-                    ctx.err("Invalid SSH public key (expected Ed25519 or RSA)");
+                    ctx.err("Invalid SSH public key (expected Ed25519, ML-DSA-44+Ed25519 or RSA)");
                     return Err(Fail(2));
                 }
                 extra_keys.push(key.trim().to_owned());

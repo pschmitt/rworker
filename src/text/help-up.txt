@@ -50,7 +50,7 @@ process (claude, codex, agy, opencode, ... and its PID), the agent id, the
 agent session id and the working directory. ls -o wide shows them; on the worker they are
 in /run/rworker/metadata.json.
 
-  --extra-ssh-key KEY  authorize an additional Ed25519 or RSA public key (repeatable)
+  --extra-ssh-key KEY  authorize an additional Ed25519, ML-DSA-44+Ed25519 or RSA public key (repeatable)
   --netbird-group GROUP  also join this NetBird group (repeatable). The
                    profile must list it in netbird.allowedGroups, and the
                    worker must then join NetBird.

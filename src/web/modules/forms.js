@@ -374,7 +374,7 @@ $("action-form").addEventListener("submit", async (event) => {
   const missing = [...event.target.querySelectorAll("[required]")].find((node) => !node.disabled && !node.closest("[hidden]") && !node.value.trim());
   const problem = missing ? `Fill in ${missing.labels?.[0]?.textContent || missing.name}.` :
     ["create", "extend"].includes(action.action) && !/^\d[\dhm]{0,15}$/.test(action.ttl || "") ? "Enter a lifetime such as 90m, 2h or 1h30m." :
-    action.action === "create" && action.ssh_key && action.ssh_key.split(/\r?\n/).some((line) => line.trim() && !/^(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+={0,2}(?:[ \t]+[^\r\n]*)?$/.test(line.trim())) ? "Enter a valid Ed25519 or RSA SSH public key." : "";
+    action.action === "create" && action.ssh_key && action.ssh_key.split(/\r?\n/).some((line) => line.trim() && !/^(ssh-ed25519|ssh-mldsa44-ed25519|ssh-rsa) [A-Za-z0-9+/]+={0,2}(?:[ \t]+[^\r\n]*)?$/.test(line.trim())) ? "Enter a valid Ed25519, ML-DSA-44+Ed25519 or RSA SSH public key." : "";
   if (problem) {
     $("form-error").textContent = problem;
     $("form-error").hidden = false;

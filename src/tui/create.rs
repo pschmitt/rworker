@@ -366,7 +366,7 @@ impl CreateWorker {
             let key = key.text.trim();
             if !key.is_empty() && !crate::ssh_key::valid_extra_public_key(key) {
                 return Err(format!(
-                    "SSH key {} is invalid (expected Ed25519 or RSA).",
+                    "SSH key {} is invalid (expected Ed25519, ML-DSA-44+Ed25519 or RSA).",
                     index + 1
                 ));
             }

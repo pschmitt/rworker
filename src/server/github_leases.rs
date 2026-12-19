@@ -266,7 +266,7 @@ pub(super) fn run(
                     .skip(1)
                     .all(super::worker_ssh::valid_extra_public_key)
             {
-                return Err("Expected an Ed25519 or RSA SSH public key".into());
+                return Err("Expected an Ed25519, ML-DSA-44+Ed25519 or RSA SSH public key".into());
             }
             // The runner writes this string as authorized_keys. A second
             // line works with existing runner agents and stored leases.
