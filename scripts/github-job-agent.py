@@ -1,6 +1,7 @@
 """Run one controller assignment on a Linux CI runner."""
 
 from contextlib import ExitStack, contextmanager
+from functools import cache
 import base64
 import grp
 import json
@@ -34,6 +35,9 @@ BUILD_USER = "rworker"
 # Shared job directory of the rworker job tools (src/jobs.sh), group-owned by
 # the login account's group.
 JOBS_DIR = "/var/lib/rworker/jobs"
+# The stack limit of the lease's sessions (64 MiB), as set by `stack 65536`
+# in limits.conf before sshd stopped using PAM.
+STACK_LIMIT_BYTES = 65536 * 1024
 # What the Nix daemon of a GitLab lease inherits from the agent.
 DAEMON_ENVIRONMENT = frozenset({
     "PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE",
@@ -49,7 +53,7 @@ RESTRICTING_FLAG = (
 )
 PUBLIC_KEY = re.compile(
     rf"({RESTRICTING_FLAG}(,{RESTRICTING_FLAG})* )?"
-    r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
+    r"(ssh-ed25519|ssh-mldsa44-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)"
     r"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
     r" [A-Za-z0-9+/]+={0,3}( [ -~]*)?"
 )
@@ -155,6 +159,9 @@ def prepare_build_user():
             privileged("useradd", "--user-group", "--create-home", "--shell", "/bin/bash", BUILD_USER),
             check=True,
         )
+        # useradd marks the account locked ("!"), which sshd refuses without
+        # PAM. "*" has no usable password, so only public keys log in.
+        subprocess.run(privileged("usermod", "--password", "*", BUILD_USER), check=True)
     # setgid, so jobs created in it belong to the group too.
     subprocess.run(
         privileged("install", "-d", "-m", "2770", "-o", BUILD_USER, "-g", BUILD_USER, JOBS_DIR),
@@ -324,6 +331,40 @@ def valid_public_keys(text):
     return all(PUBLIC_KEY.fullmatch(line) for line in lines)
 
 
+@cache
+def nix_openssh():
+    """Nix's OpenSSH, pinned by flake.lock like the mesh tools.
+
+    The runner images ship OpenSSH 9.6, which has no ML-DSA-44+Ed25519 keys
+    (`ssh-mldsa44-ed25519`), so a lease would refuse the post-quantum logins of
+    the clients. The GitLab lease image already ships this OpenSSH."""
+    revision = json.loads(Path("flake.lock").read_text())["nodes"]["nixpkgs"]["locked"]["rev"]
+    outputs = subprocess.check_output(
+        ["nix", "build", "--no-link", "--print-out-paths", f"github:NixOS/nixpkgs/{revision}#openssh"],
+        text=True, timeout=300,
+    ).split()
+    for output in outputs:
+        if (Path(output) / "bin" / "sshd").is_file():
+            return Path(output)
+    raise RuntimeError("Nix's OpenSSH has no sshd")
+
+
+def openssh_tool(name):
+    return name if LEASE_IMAGE else str(nix_openssh() / "bin" / name)
+
+
+def sshd_command(config):
+    if LEASE_IMAGE:
+        return privileged("/usr/sbin/sshd", "-D", "-e", "-f", config)
+    # Without PAM (see prepare_sshd) nothing applies the session limits that
+    # pam_limits used to: sessions inherit the stack limit from sshd instead.
+    stack = str(STACK_LIMIT_BYTES)
+    return privileged(
+        "prlimit", f"--stack={stack}:{stack}", str(nix_openssh() / "bin" / "sshd"),
+        "-D", "-e", "-f", config,
+    )
+
+
 def prepare_sshd(paths, public_key, proxy_environment=()):
     if not valid_public_keys(public_key):
         raise ValueError("Invalid public key in the controller assignment")
@@ -337,15 +378,8 @@ def prepare_sshd(paths, public_key, proxy_environment=()):
     )
     subprocess.run(privileged("install", "-d", "-m", "0755", "/run/sshd"), check=True)
     if not LEASE_IMAGE:
-        # pam_limits applies the session limits after sshd starts.
-        limits = paths / "limits"
-        limits.write_text(f"{BUILD_USER} - stack 65536\n")
-        subprocess.run(
-            privileged("install", "-m", "0644", limits, "/etc/security/limits.d/99-rworker.conf"),
-            check=True,
-        )
-    # The runner image may mark newly created passwordless accounts locked.
-    # PAM permits public-key login while password-based methods stay disabled.
+        # Nix's sshd chroots its unauthenticated child into /var/empty.
+        subprocess.run(privileged("install", "-d", "-m", "0755", "/var/empty"), check=True)
     sshd_config = paths / "sshd_config"
     trust = " SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt" if LEASE_IMAGE else ""
     # Sessions find the niks3 command, and Nix and the AWS SDK find what
@@ -363,7 +397,7 @@ Port 22222
 HostKey {host_key}
 AuthorizedKeysFile {authorized_path}
 AllowUsers {BUILD_USER}
-UsePAM {"no" if LEASE_IMAGE else "yes"}
+UsePAM no
 PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -397,7 +431,7 @@ def start_ssh_worker(url, token, assignment, mesh):
         known_hosts.write_text(os.environ["RWORKER_GATEWAY_KNOWN_HOSTS"].strip() + "\n")
         sshd_config, host_key = prepare_sshd(paths, assignment["public_key"], mesh.proxies())
         with subprocess.Popen(
-            privileged("/usr/sbin/sshd", "-D", "-e", "-f", sshd_config),
+            sshd_command(sshd_config),
             stdin=subprocess.DEVNULL,
         ) as sshd:
             master = [
@@ -600,11 +634,15 @@ def check_runtime(profile):
                     raise RuntimeError(f"Missing encrypted storage mount at {mount}")
         paths = Path(directory)
         key = paths / "client"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+        # A post-quantum client key, like the ones the controller hands out.
+        subprocess.run(
+            [openssh_tool("ssh-keygen"), "-q", "-t", "mldsa44-ed25519", "-N", "", "-f", key],
+            check=True,
+        )
         config, host_key = prepare_sshd(paths, key.with_suffix(".pub").read_text().strip())
         known_hosts = paths / "known_hosts"
         known_hosts.write_text("[127.0.0.1]:22222 " + host_key.with_suffix(".pub").read_text())
-        with subprocess.Popen(privileged("/usr/sbin/sshd", "-D", "-e", "-f", config)) as daemon:
+        with subprocess.Popen(sshd_command(config)) as daemon:
             try:
                 deadline = time.monotonic() + 5
                 while True:
@@ -616,7 +654,7 @@ def check_runtime(profile):
                             raise RuntimeError("Runtime SSH server did not start") from None
                         time.sleep(0.05)
                 ssh = [
-                    "ssh", "-F", "/dev/null", "-p", "22222", "-i", str(key),
+                    openssh_tool("ssh"), "-F", "/dev/null", "-p", "22222", "-i", str(key),
                     "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                     "-o", f"UserKnownHostsFile={known_hosts}", f"{BUILD_USER}@127.0.0.1",
                 ]

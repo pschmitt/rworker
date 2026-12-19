@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- GitHub-hosted runner leases run Nix's OpenSSH (pinned by `flake.lock`) instead of the runner image's `/usr/sbin/sshd`, so they accept `ssh-mldsa44-ed25519` keys: Ubuntu 24.04 ships OpenSSH 9.6, which refuses them. The lease's sshd no longer uses PAM, so the agent marks the build user's account usable (`*` instead of the locked `!`) and starts sshd with the 64 MiB stack limit that `pam_limits` used to apply. The runtime check logs in with an ML-DSA key through this sshd. GitLab lease images already ship this OpenSSH.
+
 - The controller, the lease agent, `rworker up --ssh-key`, the console and the builder gateway's operator keys accept post-quantum `ssh-mldsa44-ed25519` public keys next to Ed25519 and RSA. The key is checked by its wire format (the ML-DSA-44 public key followed by the Ed25519 one) and the error messages and help texts name the type. The host keys of leases stay Ed25519.
 
 - The NixOS module configures the console's OpenID Connect sign-in with `services.rworker.web.oidc` (`enable`, `issuerUrl`, `clientId`, `clientSecretFile`, `allowedUsers`, `allowedGroups`, `scopes`, `sessionSeconds`, `sessionKeyFile`): the client secret reaches the service through `LoadCredential`, the service gets `curl` and a state directory (`/var/lib/rworker-web`) for the generated session key, and a module assertion refuses a missing allow-list, a non-HTTPS issuer and secret files in the Nix store.
