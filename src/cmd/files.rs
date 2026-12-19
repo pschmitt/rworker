@@ -427,6 +427,8 @@ pub fn cmd_sync(ctx: &Ctx, args: &[String]) -> R {
                 ".direnv/",
             ])
             .args(["--exclude", "/result"])
+            // OpenTofu/Terraform providers: gigabytes, and rebuilt by `init`.
+            .args(["--exclude", ".terraform/"])
             .args(&compress)
             .arg("-e")
             .arg(state::rsync_e(&opts))

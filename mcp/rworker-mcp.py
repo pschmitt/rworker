@@ -621,9 +621,9 @@ def setup_register_log_file(name: str, job: str, log_path: str,
 @positional("name", "src", "dest")
 def sync(name: str, src: str, dest: str | None = None) -> dict:
     """rsync a local directory to the worker (mirrors with --delete; skips
-    the root target/ directory, .direnv/ and result). Nested target/ directories
-    are included. dest defaults to the directory's name in
-    the agent's home."""
+    the root target/ directory, .direnv/, .terraform/ and result). Nested
+    target/ directories are included. dest defaults to the directory's name
+    in the agent's home."""
     argv = ["sync", "--json", name, src] + ([dest] if dest else [])
     return json.loads(run(*argv, timeout=1800))
 
