@@ -884,7 +884,13 @@ in
             serviceConfig =
               hardened {
                 name = "rworker-inventory";
-                readWritePaths = [ eventDirectory ];
+                # The `ls` child runs without RWORKER_INVENTORY_DIRECTORY, so
+                # it caches the forge lease rows in the forge state directory.
+                readWritePaths = [
+                  eventDirectory
+                ]
+                ++ lib.optional cfg.githubActions.enable "/var/lib/rworker-github"
+                ++ lib.optional cfg.gitlabCi.enable "/var/lib/rworker-gitlab";
               }
               // {
                 User = cfg.user;

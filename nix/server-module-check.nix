@@ -232,6 +232,10 @@ assert builtins.elem "-/run/rworker-inventory"
   services."rworker-control@".serviceConfig.ReadWritePaths;
 assert builtins.elem "-/var/lib/rworker-events"
   services."rworker-job-events".serviceConfig.ReadWritePaths;
+assert builtins.elem "-/var/lib/rworker-github"
+  services.rworker-inventory.serviceConfig.ReadWritePaths;
+assert builtins.elem "-/var/lib/rworker-gitlab"
+  services.rworker-inventory.serviceConfig.ReadWritePaths;
 assert services.rworker-inventory-api.serviceConfig.ProtectHome == "read-only";
 assert pkgs.lib.hasInfix "zone=rworker_github_agent:1m" config.services.nginx.appendHttpConfig;
 assert pkgs.lib.hasInfix "zone=rworker_gitlab_agent:1m" config.services.nginx.appendHttpConfig;
