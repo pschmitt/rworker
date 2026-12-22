@@ -40,6 +40,7 @@ flag logs --filter=regex only show lines matching this case-insensitive regex, h
 flag logs --grep=regex same as --filter
 flag logs -g=regex short for --filter
 flag logs --lines=count number of lines per job
+flag logs --exit-lines=count with --follow in a terminal: lines to leave there after quitting (default 100)
 flag logs --follow follow all jobs on all workers
 flag logs -f short for --follow
 flag logs -q short for --quiet

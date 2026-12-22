@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Quitting `logs --follow` in a terminal leaves only the last 100 lines of the log there, instead of everything it collected, which could be hours of output. `--exit-lines N` changes the number (0 leaves nothing).
+
 - The worker image builds with a nixpkgs that gives `makeInitrdNG` a `symlinks` argument (nixpkgs 26.11 after the merged `/usr` layout change). `callPackage` filled it with the `symlinks` package, so the netboot initrd failed with `invalid type: string ".../symlinks-1.4.3", expected a map`; `nix/worker/image.nix` now builds `netbootRamdisk` itself and passes `symlinks = { }` when the argument exists. Remove it once NixOS/nixpkgs#603137 is merged.
 
 - GitHub-hosted runner leases run Nix's OpenSSH (pinned by `flake.lock`) instead of the runner image's `/usr/sbin/sshd`, so they accept `ssh-mldsa44-ed25519` keys: Ubuntu 24.04 ships OpenSSH 9.6, which refuses them. The lease's sshd no longer uses PAM, so the agent marks the build user's account usable (`*` instead of the locked `!`) and starts sshd with the 64 MiB stack limit that `pam_limits` used to apply. The runtime check logs in with an ML-DSA key through this sshd. GitLab lease images already ship this OpenSSH.

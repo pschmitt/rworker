@@ -307,6 +307,8 @@ struct LogsArgs {
     no_events: bool,
     quiet: bool,
     lines: Option<String>,
+    /// How much of the log stays in the terminal after quitting the TUI.
+    exit_lines: Option<usize>,
     topic: String,
     agent: String,
     agent_id: String,
@@ -316,12 +318,12 @@ struct LogsArgs {
     /// WORKER [JOB].
     positional: Vec<String>,
     /// The options as the remote `logs` takes them (without --plain,
-    /// --cached, --redact and --filter).
+    /// --cached, --exit-lines, --redact and --filter).
     opts: Vec<String>,
-    /// The arguments without --plain and the --filter options, for the
+    /// The arguments without --plain, --exit-lines and --filter, for the
     /// local search of the cache.
     for_filter: Vec<String>,
-    /// The arguments without --plain and the redact options.
+    /// The arguments without --plain, --exit-lines and the redact options.
     for_redact: Vec<String>,
     /// The first thing wrong with the options; it matters only when no
     /// worker is given.
@@ -373,6 +375,15 @@ impl LogsArgs {
                     } else {
                         out.set_search(a, &value);
                     }
+                }
+                "--exit-lines" => {
+                    let Some(count) = value.and_then(|count| count.parse().ok()) else {
+                        return Err("--exit-lines requires a whole number".into());
+                    };
+                    out.exit_lines = Some(count);
+                    keep_filter = false;
+                    keep_redact = false;
+                    taken = 2;
                 }
                 "--redact" => {
                     out.redact = true;
@@ -439,7 +450,7 @@ pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
     let cached = parsed.cached;
     let follow = parsed.follow && !cached;
     if follow && !parsed.plain && !ctx.json.get() && crate::tui::logs_interactive() {
-        return crate::tui::cmd_logs(ctx, &expanded);
+        return crate::tui::cmd_logs(ctx, &expanded, parsed.exit_lines);
     }
     let (positional, opts) = (&parsed.positional, &parsed.opts);
     if !parsed.filters.is_empty() {
@@ -1557,6 +1568,19 @@ mod tests {
             logs(&["--follow", "adhoc-1"]).opts
         );
         assert!(logs(&["--quiet", "-q"]).quiet);
+    }
+
+    #[test]
+    fn logs_exit_lines_stay_on_this_side() {
+        let args = logs(&["-f", "--exit-lines", "0", "adhoc-1"]);
+        assert_eq!(args.exit_lines, Some(0));
+        assert_eq!(args.opts, words(&["-f"]));
+        assert_eq!(args.positional, words(&["adhoc-1"]));
+        assert_eq!(args.for_filter, words(&["-f", "adhoc-1"]));
+        assert_eq!(args.for_redact, words(&["-f", "adhoc-1"]));
+        for bad in [&["--exit-lines"][..], &["--exit-lines", "x"]] {
+            assert!(LogsArgs::parse(&words(bad)).is_err());
+        }
     }
 
     #[test]

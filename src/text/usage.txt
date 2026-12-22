@@ -18,7 +18,7 @@ Actions:
   jobs [NAME] [-w]     list registered jobs across workers or on one worker
   ps [NAME] [--long]   show processes of running jobs on one or all workers
   logs [NAME [JOB]] [--lines N] [--follow] [--no-events] [--quiet]
-       [--topic REGEX] [--agent REGEX]
+       [--exit-lines N] [--topic REGEX] [--agent REGEX]
                        show logs; follow includes lifecycle events and a worker
                        count status line (every 5 min, once when none) by default
   wait NAME [JOB] [--timeout 30m] [--lines N]

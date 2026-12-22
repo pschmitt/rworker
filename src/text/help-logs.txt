@@ -1,13 +1,14 @@
-Usage: __ME__ logs [WORKER [JOB]] [--lines N] [--redact] [--redact-regex REGEX] [-g|--filter|--grep REGEX]... [--follow] [--no-events] [--quiet] [--topic REGEX] [--agent REGEX] [--agent-id REGEX] [--plain]
+Usage: __ME__ logs [WORKER [JOB]] [--lines N] [--redact] [--redact-regex REGEX] [-g|--filter|--grep REGEX]... [--follow] [--exit-lines N] [--no-events] [--quiet] [--topic REGEX] [--agent REGEX] [--agent-id REGEX] [--plain]
        __ME__ logs [-f] [--topic REGEX] [--agent REGEX] [--agent-id REGEX]  # follow jobs and events on all (or matching) workers
        __ME__ logs WORKER [JOB] --cached [--lines N] [--redact] [--redact-regex REGEX]
 
 With --follow in a terminal, logs opens the TUI with just this log, without
 its chrome: the same output; q quits, W or Esc leaves it for the worker
 list, J shows the jobs (of this worker, or all of them), / filters, w
-toggles wrapping and n toggles the chrome. Quitting from the log prints it,
-so it stays in the terminal. --plain prints the plain stream instead, as
-logs always does into a pipe. Snapshots (without --follow) print and exit.
+toggles wrapping and n toggles the chrome. Quitting from the log leaves its
+last 100 lines in the terminal; --exit-lines N changes that (0 leaves
+none). --plain prints the plain stream instead, as logs always does into a
+pipe. Snapshots (without --follow) print and exit.
 
 For all-worker logs, `topic:REGEX`, `agent:REGEX` and `agent-id:REGEX`
 are equivalent to the corresponding flags. Combine them, quote values with

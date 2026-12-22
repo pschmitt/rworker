@@ -899,6 +899,7 @@ mod tests {
             [
                 "--agent",
                 "--agent-id",
+                "--exit-lines",
                 "--filter",
                 "--grep",
                 "--lines",
@@ -909,10 +910,10 @@ mod tests {
             "logs gained or lost a value flag: update the worker detection of both completion scripts"
         );
         assert!(ZSH_COMPLETION.contains(
-            "--lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g) skipval=1"
+            "--lines|--exit-lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g) skipval=1"
         ));
         assert!(BASH_COMPLETION.contains(
-            r#"[[ "$w" == --lines || "$w" == --topic || "$w" == --agent || "$w" == --agent-id || "$w" == --redact-regex || "$w" == --filter || "$w" == --grep || "$w" == -g ]]"#
+            r#"[[ "$w" == --lines || "$w" == --exit-lines || "$w" == --topic || "$w" == --agent || "$w" == --agent-id || "$w" == --redact-regex || "$w" == --filter || "$w" == --grep || "$w" == -g ]]"#
         ));
     }
 

@@ -866,9 +866,16 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
         app.stale = true;
     }
     proc::refresher(tx.clone(), interval, refresh_rx);
+    let mut exit_lines = 0;
     match start {
         Start::View(view) => app.open_view(view),
-        Start::Logs(args) => app.open_logs(&args),
+        Start::Logs {
+            args,
+            exit_lines: count,
+        } => {
+            exit_lines = count;
+            app.open_logs(&args);
+        }
     }
     proc::input(tx, paused.clone(), parked.clone());
 
@@ -968,10 +975,12 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
             }
         }
     })();
-    // `rworker logs -f` quit from its log: what it showed stays in the
-    // terminal, as the plain stream would have left it.
+    // `rworker logs -f` quit from its log: the end of it stays in the
+    // terminal, not the hours of output a long follow collects.
     let leftover = match (app.logs_start, app.stack.first_mut()) {
-        (true, Some(Sub::Text(view))) => Some(std::mem::take(&mut view.lines)),
+        (true, Some(Sub::Text(view))) => {
+            Some(last_lines(std::mem::take(&mut view.lines), exit_lines))
+        }
         _ => None,
     };
     drop(mouse);
@@ -984,6 +993,12 @@ pub(super) fn run(ctx: &Ctx, interval: Duration, start: Start) -> std::io::Resul
         print_lines(lines);
     }
     result
+}
+
+/// The last COUNT of LINES.
+fn last_lines(mut lines: VecDeque<(String, bool)>, count: usize) -> VecDeque<(String, bool)> {
+    lines.drain(..lines.len().saturating_sub(count));
+    lines
 }
 
 /// Output lines to stdout and status lines to stderr, in order.
@@ -1046,6 +1061,18 @@ mod tests {
             epoch: 0,
             matches: FilterCache::default(),
         }
+    }
+
+    #[test]
+    fn quitting_a_log_leaves_only_its_last_lines() {
+        let lines = |n: usize| -> VecDeque<(String, bool)> {
+            (0..n).map(|i| (i.to_string(), false)).collect()
+        };
+        assert_eq!(last_lines(lines(3), 10), lines(3));
+        let kept = last_lines(lines(15), 10);
+        assert_eq!(kept.len(), 10);
+        assert_eq!(kept[0].0, "5");
+        assert!(last_lines(lines(3), 0).is_empty());
     }
 
     #[test]

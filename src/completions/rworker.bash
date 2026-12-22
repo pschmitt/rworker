@@ -78,7 +78,7 @@ _rworker() {
     before="${before%"${before##*[![:space:]]}"}"
     prior="${before##*[[:space:]]}"
     case "$prior" in
-      --lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
+      --lines|--exit-lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
       *)
         case "$token" in
           topic:*|agent:*|agent-id:*) _rworker_search_value "$token" "$cur"; return ;;
@@ -212,7 +212,7 @@ _rworker() {
       if ((skipval))
       then
         skipval=0
-      elif [[ "$w" == --lines || "$w" == --topic || "$w" == --agent || "$w" == --agent-id || "$w" == --redact-regex || "$w" == --filter || "$w" == --grep || "$w" == -g ]]
+      elif [[ "$w" == --lines || "$w" == --exit-lines || "$w" == --topic || "$w" == --agent || "$w" == --agent-id || "$w" == --redact-regex || "$w" == --filter || "$w" == --grep || "$w" == -g ]]
       then
         skipval=1
       elif [[ "$w" == topic:* || "$w" == agent:* || "$w" == agent-id:* ]]
@@ -231,7 +231,7 @@ _rworker() {
         break
       fi
     done
-    if [[ -z "$worker" && "$cur" != -* && "$prev" != --lines && "$prev" != --topic && "$prev" != --agent && "$prev" != --agent-id ]]
+    if [[ -z "$worker" && "$cur" != -* && "$prev" != --lines && "$prev" != --exit-lines && "$prev" != --topic && "$prev" != --agent && "$prev" != --agent-id ]]
     then
       words+=" $(_rworker_workers)"
     elif [[ -n "$worker" ]]
@@ -242,7 +242,7 @@ _rworker() {
   if [[ ( "$action" == machines || ( "$action" == logs && -z "${worker:-}" ) ) && "$cur" != -* ]]
   then
     case "${prev}" in
-      --lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
+      --lines|--exit-lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
       *) words+=" $(sed -n 's/^values search-filter //p' <<< "$spec")" ;;
     esac
   fi

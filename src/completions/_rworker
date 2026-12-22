@@ -128,7 +128,7 @@ _rworker_log_target() {
       continue
     fi
     case "$w" in
-      --lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g) skipval=1 ;;
+      --lines|--exit-lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g) skipval=1 ;;
       topic:*|agent:*|agent-id:*|-*) ;;
       *) _rworker_job_worker="$w"; break ;;
     esac
@@ -250,7 +250,7 @@ _rworker() {
   then
     local previous="${words[CURRENT-1]:-}" _rworker_job_worker=""
     case "$previous" in
-      --lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
+      --lines|--exit-lines|--topic|--agent|--agent-id|--redact-regex|--filter|--grep|-g|-o|-n|--interval) ;;
       *)
         if [[ "$action" == logs ]]
         then

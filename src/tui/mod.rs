@@ -29,7 +29,11 @@ enum Start {
     View(View),
     /// `rworker logs` in a terminal: its log, without chrome, until the
     /// user leaves it for the rest of the TUI.
-    Logs(Vec<String>),
+    Logs {
+        args: Vec<String>,
+        /// How many of its last lines stay in the terminal on quitting.
+        exit_lines: usize,
+    },
 }
 
 impl View {
@@ -103,10 +107,17 @@ pub fn logs_interactive() -> bool {
     std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
 }
 
+/// How many lines `rworker logs -f` leaves in the terminal by default.
+const EXIT_LINES: usize = 100;
+
 /// `rworker logs ARGS` in a terminal: the TUI with the plain log (from
 /// `rworker logs ARGS --plain`) as its only view, chrome off.
-pub fn cmd_logs(ctx: &Ctx, args: &[String]) -> R {
-    app::run(ctx, Duration::from_secs(5), Start::Logs(args.to_vec())).map_err(|e| {
+pub fn cmd_logs(ctx: &Ctx, args: &[String], exit_lines: Option<usize>) -> R {
+    let start = Start::Logs {
+        args: args.to_vec(),
+        exit_lines: exit_lines.unwrap_or(EXIT_LINES),
+    };
+    app::run(ctx, Duration::from_secs(5), start).map_err(|e| {
         ctx.err(&format!("{}: tui: {e}", ctx.me));
         Fail(1)
     })
