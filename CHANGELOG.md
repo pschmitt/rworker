@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- `logs --follow` prints the plain stream in a panel of tmux-harness (`TMUX_HARNESS_PANEL` is set) instead of opening the TUI: the web UI and the app show a panel's scrollback, which tmux does not keep for a full-screen program, so they only got the few rows of the pane.
+
 - Quitting `logs --follow` in a terminal leaves only the last 100 lines of the log there, instead of everything it collected, which could be hours of output. `--exit-lines N` changes the number (0 leaves nothing).
 
 - The worker image builds with a nixpkgs that gives `makeInitrdNG` a `symlinks` argument (nixpkgs 26.11 after the merged `/usr` layout change). `callPackage` filled it with the `symlinks` package, so the netboot initrd failed with `invalid type: string ".../symlinks-1.4.3", expected a map`; `nix/worker/image.nix` now builds `netbootRamdisk` itself and passes `symlinks = { }` when the argument exists. Remove it once NixOS/nixpkgs#603137 is merged.

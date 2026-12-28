@@ -8,7 +8,8 @@ list, J shows the jobs (of this worker, or all of them), / filters, w
 toggles wrapping and n toggles the chrome. Quitting from the log leaves its
 last 100 lines in the terminal; --exit-lines N changes that (0 leaves
 none). --plain prints the plain stream instead, as logs always does into a
-pipe. Snapshots (without --follow) print and exit.
+pipe or in a tmux-harness panel (TMUX_HARNESS_PANEL is set), whose viewers
+need the scrollback. Snapshots (without --follow) print and exit.
 
 For all-worker logs, `topic:REGEX`, `agent:REGEX` and `agent-id:REGEX`
 are equivalent to the corresponding flags. Combine them, quote values with

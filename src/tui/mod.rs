@@ -102,9 +102,13 @@ pub fn cmd_tui(ctx: &Ctx, args: &[String]) -> R {
     })
 }
 
-/// Whether `logs` should open in the TUI: both ends are a terminal.
+/// Whether `logs` should open in the TUI: both ends are a terminal, and not a
+/// panel of tmux-harness. Its viewers read the pane's scrollback, which a
+/// full-screen program does not have.
 pub fn logs_interactive() -> bool {
-    std::io::stdout().is_terminal() && std::io::stdin().is_terminal()
+    std::env::var_os("TMUX_HARNESS_PANEL").is_none()
+        && std::io::stdout().is_terminal()
+        && std::io::stdin().is_terminal()
 }
 
 /// How many lines `rworker logs -f` leaves in the terminal by default.
