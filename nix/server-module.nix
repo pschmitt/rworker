@@ -188,10 +188,14 @@ let
           exit 126
           ;;
       esac
-      {
+      # The session has to end with socat. In a pipeline the shell would also
+      # wait for cat, and so for a client that waits for us: a failed gateway
+      # would hang the build instead of failing it.
+      exec 3<&0
+      exec socat -t60 STDIO UNIX-CONNECT:${builderSocket} < <(
         printf '%s%s\n' "''${SSH_CONNECTION%% *}" "''${selector:+ $selector}"
-        cat
-      } | socat -t60 STDIO UNIX-CONNECT:${builderSocket}
+        exec cat <&3 2>/dev/null
+      ) 3<&-
     '';
   };
   builderCommand =
@@ -210,10 +214,12 @@ let
   builderService =
     hardened {
       name = "rworker-builder";
+      # Leasing or ending a hosted runner updates the GitHub lease state.
       readWritePaths = [
         inventoryDirectory
         eventDirectory
-      ];
+      ]
+      ++ lib.optional cfg.githubActions.enable "/var/lib/rworker-github";
     }
     // {
       User = cfg.user;

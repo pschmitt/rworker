@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- The builder gateway can lease GitHub runners again (`arch:aarch64`, `profile:gh-*`): since the units are sandboxed, its services could not write the lease state in `/var/lib/rworker-github` and failed with `Read-only file system`. A gateway that fails now also ends the client's SSH session within a minute; before, `nix build` waited forever.
+
 - `logs --follow` prints the plain stream in a panel of tmux-harness (`TMUX_HARNESS_PANEL` is set) instead of opening the TUI: the web UI and the app show a panel's scrollback, which tmux does not keep for a full-screen program, so they only got the few rows of the pane.
 
 - Quitting `logs --follow` in a terminal leaves only the last 100 lines of the log there, instead of everything it collected, which could be hours of output. `--exit-lines N` changes the number (0 leaves nothing).
