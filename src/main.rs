@@ -17,6 +17,7 @@ mod github_profiles;
 mod help;
 mod inventory_feed;
 mod jq;
+mod looks;
 mod paint;
 mod pool_icon;
 mod proc;
@@ -512,6 +513,12 @@ fn run(ctx: &Ctx, argv: &[String]) -> R {
         }
         "__spec" => {
             ctx::out(help::SPEC);
+            return Ok(());
+        }
+        "__agent-colors" => {
+            for pattern in looks::looks().complist() {
+                ctx::outln(&pattern);
+            }
             return Ok(());
         }
         "__workers" => {

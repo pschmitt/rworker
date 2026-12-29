@@ -47,17 +47,15 @@ fn emit_event(ctx: &Ctx, event: &Event) {
         }
         if !worker.agent.is_empty() {
             let glyph = crate::table::glyph(&worker.agent);
-            let icon = if ctx.icons.get() && !glyph.is_empty() {
-                let glyph = if ctx.color {
-                    paint::agents(glyph)
-                } else {
-                    glyph.to_owned()
-                };
-                format!("{glyph} ")
+            let mut agent = if ctx.icons.get() && !glyph.is_empty() {
+                format!("{glyph} {}", worker.agent)
             } else {
-                String::new()
+                worker.agent.clone()
             };
-            text += &format!(" agent={icon}{}", worker.agent);
+            if ctx.color {
+                agent = crate::looks::looks().paint(&agent);
+            }
+            text += &format!(" agent={agent}");
         }
     }
     if !details.is_empty() {

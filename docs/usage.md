@@ -232,6 +232,43 @@ The TUI runs this program again for every list, stream and action, so it
 behaves exactly like the commands and never waits on the network while it
 draws.
 
+## Agent looks
+
+The agent that created a worker has an icon in its color before its name, in
+the tables, the TUI, the events, the completions and the web console. Claude,
+Codex, Antigravity, OpenCode and a few others are built in; a JSON file changes
+them or adds your own:
+
+```json
+[
+  { "id": "claude-team", "kind": "claude", "label": "Claude Team", "color": "#af87ff" },
+  { "id": "helper", "label": "Helper", "icon": "U+F0AD", "color": "#48cdb9" }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The name rworker records: what the AGENT column and `--agent` show |
+| `kind` | The agent it is a variant of, whose icon and color it has unless set |
+| `label` | Its name in the web console; the terminal keeps the `id`, which the filters take |
+| `icon` | A Nerd Font glyph or its code point. The web console has only the glyphs of the built-in agents, and shows that of the `kind` for another |
+| `color` | `#rrggbb`, the color of the icon |
+
+The file is `RWORKER_AGENTS_FILE`, else `~/.config/rworker/agents.json`, else
+`/etc/rworker/agents.json`. A value that is not valid is named on stderr and left
+out. The web console reads the file of its service. In Nix:
+`programs.rworker.agentLooks.agents` for the client and
+`services.rworker.web.agentLooks.agents` for the console.
+
+**Variants.** `up` and `claim` tell accounts of one agent apart by its
+configuration directory: a Claude with `CLAUDE_CONFIG_DIR=~/.config/claude-team`
+(or `~/.claude-team`) is recorded as `claude-team`, a Codex with `CODEX_HOME`
+alike. `RWORKER_AGENT` overrides that. `agent:claude` still finds them all, and
+without an entry of its own a variant looks like its agent.
+
+**Off.** `RWORKER_AGENT_LOOKS=0`, or `agentLooks.enable = false` in Nix, shows
+agents as plain names. `NO_COLOR` and `RWORKER_ICONS=0` work as everywhere.
+
 ## Environment
 
 | Variable | Meaning |
@@ -240,6 +277,9 @@ draws.
 | `RWORKER_KEY` | Public key file handed to new workers (default `~/.ssh/id_ed25519.pub`) |
 | `RWORKER_USER` | Login user override |
 | `RWORKER_AGENT_ID`, `CONCORD_AGENT_ID` | Agent id recorded on `up` and `claim` |
+| `RWORKER_AGENT` | The agent recorded on `up` and `claim`, for a wrapper that says which one it is ([Agent looks](#agent-looks)) |
+| `RWORKER_AGENTS_FILE` | Labels, icons and colors of agents ([Agent looks](#agent-looks)) |
+| `RWORKER_AGENT_LOOKS=0` | Agents are plain names, without icons and colors |
 | `RWORKER_ICONS=0`, `NO_NERD_FONTS` | No Nerd Font glyphs (creating agent, worker image); `ls --no-icons` for one call |
 | `RWORKER_PROBE_TIMEOUT` | Seconds to wait for each overlay address (default 4) |
 | `RWORKER_AWS_CREDENTIALS_FILE` | AWS credentials file `setup nix` (and `setup nix-cache`) reads its profiles from (else `AWS_SHARED_CREDENTIALS_FILE`, else `~/.aws/credentials`) |

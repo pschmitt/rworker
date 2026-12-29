@@ -99,21 +99,6 @@ pub fn warn_mark(ctx: &Ctx) -> String {
     paint(ctx, "33", "!")
 }
 
-/// Brand colors for the agent glyphs (truecolor): Claude orange, OpenAI
-/// light gray, NixOS blue for nixbot.
-pub fn agents(text: &str) -> String {
-    let reset = "\x1b[0m";
-    text.replace('\u{ec82}', &format!("\x1b[38;2;217;119;87m\u{ec82}{reset}"))
-        .replace(
-            '\u{ec81}',
-            &format!("\x1b[38;2;200;200;200m\u{ec81}{reset}"),
-        )
-        .replace(
-            '\u{f313}',
-            &format!("\x1b[38;2;126;186;228m\u{f313}{reset}"),
-        )
-}
-
 struct Rule {
     re: Regex,
     rep: &'static str,

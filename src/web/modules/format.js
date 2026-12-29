@@ -2,14 +2,36 @@ const leaseWarningSeconds = 15 * 60;
 
 // Glyphs from the bundled icon font (agents.woff2). Keep in sync with
 // scripts/web-icon-font.sh, which builds the font from these.
-export const agentIcons = new Map([
-  ["claude", ["", "claude"]], ["codex", ["", "codex"]],
-  ["shell", ["", ""]], ["nixbot", ["", "nix"]], ["nix build", ["", "nix"]],
-  ["copilot", ["", ""]], ["gemini", ["", ""]], ["agy", ["", ""]],
-  ["circus", ["\u{f0508}", ""]],
-  ["circus-qemu", ["\u{f0508}", ""]],
-  ["antigravity", ["", ""]], ["browser-daemon", ["\u{f02a0}", ""]],
-]);
+const agentGlyphs = new Set(["\u{ec82}", "\u{ec81}", "\u{f02ad}", "\u{f06a9}", "\u{ec10}", "\u{ec1e}", "\u{ea85}", "\u{f313}", "\u{f0508}", "\u{f02a0}"]);
+
+const agentAliases = new Map([["claude-code", "claude"], ["antigravity", "agy"]]);
+
+// How agents look: [{id, kind, label, icon, color}] from the server, which
+// has checked them (src/looks.rs); none when the looks are switched off.
+let agentLooks = [];
+
+export function setAgentLooks(looks) {
+  agentLooks = Array.isArray(looks) ? looks : [];
+}
+
+// The look of an agent by its recorded name, else that of the agent it is a
+// variant of; the same rule as Looks::find in src/looks.rs.
+export function agentLook(agent) {
+  const lower = String(agent || "").toLowerCase();
+  const name = agentAliases.get(lower) || lower;
+  const own = agentLooks.find((look) => look.id === name);
+  if (own) return own;
+  const [base] = agentLooks.filter((look) => name.startsWith(look.id + "-")).sort((a, b) => b.id.length - a.id.length);
+  return base && { ...base, label: agent };
+}
+
+// The glyph for a look: the font has only the known ones, so another one from
+// the settings gives way to that of the agent's kind.
+export function agentGlyph(look) {
+  if (agentGlyphs.has(look?.icon)) return look.icon;
+  const kind = agentLooks.find((other) => other.id === look?.kind);
+  return agentGlyphs.has(kind?.icon) ? kind.icon : "";
+}
 
 export const githubGlyph = "\u{f09b}";
 

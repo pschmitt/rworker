@@ -7,6 +7,7 @@
 }:
 let
   cfg = config.services.rworker;
+  looks = import ./agent-looks.nix { inherit lib pkgs; };
   inventoryDirectory = "/run/rworker-inventory";
   eventDirectory = "/var/lib/rworker-events";
   # Client commands the controller runs (web console, logs, events) and its
@@ -284,6 +285,7 @@ in
         default = null;
         description = "Single authenticated Remote-User accepted from a trusted reverse proxy that overwrites the header on every console route.";
       };
+      agentLooks = looks.options;
       signOutUrl = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -936,6 +938,7 @@ in
                 RWORKER_EVENT_DIRECTORY = eventDirectory;
                 RWORKER_CONTROL_SOCKET = socket;
               }
+              // lib.optionalAttrs cfg.web.enable (looks.environment cfg.web.agentLooks)
               // lib.optionalAttrs (cfg.web.enable && cfg.web.proxyUser != null) {
                 RWORKER_WEB_PROXY_USER = cfg.web.proxyUser;
               }

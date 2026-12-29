@@ -10,6 +10,7 @@
 let
   cfg = config.programs.rworker;
   inherit (lib) mkOption types;
+  looks = import ./agent-looks.nix { inherit lib pkgs; };
 
   env = lib.filterAttrs (_: v: v != null) {
     RWORKER_HOST = cfg.controlHost;
@@ -22,7 +23,8 @@ let
     RWORKER_BUILDER_HOST = cfg.builderGateway.hostName;
     RWORKER_BUILDER_IDENTITY = cfg.builderGateway.identityFile;
     RWORKER_BUILDER_HOST_KEY = cfg.builderGateway.publicHostKey;
-  };
+  }
+  // looks.environment cfg.agentLooks;
 
   base = cfg.package.override {
     inherit (cfg) extraRuntimeInputs sshControlMaster;
@@ -109,6 +111,8 @@ in
       default = true;
       description = "Nerd Font glyphs for the agent that created a worker.";
     };
+
+    agentLooks = looks.options;
 
     sshControlMaster = mkOption {
       type = types.bool;

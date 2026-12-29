@@ -1,6 +1,6 @@
 import { prefs, rowCache, shared, state, tableCache } from "./state.js";
 import { $, button, dropdown, el, emptyState, glyph, icon, iconButton, narrow, openMenu } from "./dom.js";
-import { agentIcons, ciProviders, dayLabel, diskLabel, eventKind, filterTests, glyphClass, isPool, jobTone, leaseInfo, profileGlyph, profileProvider, profileSpecs, providerKey, ramLabel, relative, searchMatch, sortRows, timeOfDay, timestamp, viewFilters, workerGlyph, workerKind } from "./format.js";
+import { agentGlyph, agentLook, ciProviders, dayLabel, diskLabel, eventKind, filterTests, glyphClass, isPool, jobTone, leaseInfo, profileGlyph, profileProvider, profileSpecs, providerKey, ramLabel, relative, searchMatch, sortRows, timeOfDay, timestamp, viewFilters, workerGlyph, workerKind } from "./format.js";
 import { workerMenu } from "./detail.js";
 import { renderLogsView } from "./logs.js";
 import { form, runAction } from "./forms.js";
@@ -24,9 +24,16 @@ export function profileTile(row) {
 export function agentLabel(agent, agentId) {
   if (!agent) return el("span", "muted", "—");
   const label = el("span");
-  const known = agentIcons.get(agent);
+  const look = agentLook(agent);
   const wrap = el("span", null);
-  wrap.append(...(known ? [glyph(known[0], known[1]), " "] : []), agent);
+  const char = agentGlyph(look);
+  if (char) {
+    const mark = glyph(char, "agent-mark");
+    if (look.color) mark.style.setProperty("--agent", look.color);
+    wrap.append(mark, " ");
+  }
+  wrap.append(look?.label || agent);
+  if (look && look.label !== agent) wrap.title = agent;
   if (agentId) wrap.append(el("span", "muted", " · " + agentId));
   label.append(wrap);
   return label;

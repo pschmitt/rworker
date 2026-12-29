@@ -4,7 +4,7 @@ use super::ansi;
 use super::app::{App, Jobs, LogDivider, Profiles, Sub, TextView, Urgency, Worker};
 use super::create::{CreateWorker, Field};
 use crate::{
-    paint,
+    looks::looks,
     table::{COLUMNS, WIDE_COLUMNS, glyph},
 };
 use ratatui::Frame;
@@ -45,14 +45,14 @@ fn agent_cell(agent: &str, icons: bool) -> Line<'static> {
     if agent.is_empty() {
         return Line::styled("-", dim());
     }
-    let icon = glyph(agent);
-    let mut label = if icons && !icon.is_empty() {
-        let mut icon = ansi::line(&paint::agents(icon));
-        icon.push_span(" ");
-        icon
-    } else {
-        Line::default()
-    };
+    let mut label = Line::default();
+    if icons && let Some(look) = looks().find(agent).filter(|look| !look.icon.is_empty()) {
+        let style = look
+            .color
+            .map_or_else(Style::new, |(r, g, b)| Style::new().fg(Color::Rgb(r, g, b)));
+        label.push_span(Span::styled(look.icon.clone(), style));
+        label.push_span(" ");
+    }
     label.push_span(agent.to_owned());
     label
 }

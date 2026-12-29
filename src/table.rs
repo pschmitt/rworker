@@ -8,25 +8,16 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 pub(crate) fn glyph(agent: &str) -> &'static str {
-    match agent {
-        "claude" => "\u{ec82}",
-        "codex" => "\u{ec81}",
-        "shell" => "\u{ea85}",
-        "nixbot" | "nix build" => "\u{f313}",
-        "copilot" => "\u{ec1e}",
-        "gemini" | "agy" | "antigravity" => "\u{ec10}",
-        "circus" | "circus-qemu" => "\u{f0508}",
-        "browser-daemon" => "\u{f02a0}",
-        _ => "",
-    }
+    crate::looks::looks().glyph(agent)
 }
 
-/// "<glyph> agent" ("agent" without icons, "-" without an agent).
+/// "<glyph> agent" ("agent" without icons, "-" without an agent). The name is
+/// the recorded one, which is what `--agent` filters on.
 pub fn agent_label(ctx: &Ctx, a: &Value) -> String {
     let s = jq::or_empty(a);
     if s.is_empty() {
         "-".to_string()
-    } else if ctx.icons.get() {
+    } else if ctx.icons.get() && !crate::looks::looks().list().is_empty() {
         format!("{} {s}", glyph(&s))
     } else {
         s
@@ -272,7 +263,7 @@ pub fn colorize(table: &str) -> String {
             format!("{color}{first}\x1b[0m{rest}")
         })
         .collect();
-    crate::paint::agents(&lines.join("\n"))
+    crate::looks::looks().paint(&lines.join("\n"))
 }
 
 /// Display profile RAM and disk as decimal GB for both providers.

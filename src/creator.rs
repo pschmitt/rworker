@@ -70,6 +70,22 @@ fn find_agent() -> Option<(String, u32)> {
     None
 }
 
+/// The agent with its variant: `$RWORKER_AGENT` when a wrapper says it, else
+/// what the configuration directory the agent hands down is named after
+/// (`claude-team`), else the agent itself.
+fn named_agent(agent: &str, env: impl Fn(&str) -> String) -> String {
+    let named = env("RWORKER_AGENT");
+    if !named.is_empty() {
+        return named;
+    }
+    let dir = match agent {
+        "claude" => "CLAUDE_CONFIG_DIR",
+        "codex" => "CODEX_HOME",
+        _ => return agent.to_string(),
+    };
+    crate::looks::variant(agent, &env(dir)).unwrap_or_else(|| agent.to_string())
+}
+
 pub fn meta(topic: &str, agent_id: &str) -> Vec<String> {
     let agent_id = if agent_id.is_empty() {
         let a = env("RWORKER_AGENT_ID");
@@ -103,6 +119,7 @@ pub fn meta(topic: &str, agent_id: &str) -> Vec<String> {
             (agent.to_string(), None)
         }
     };
+    let agent = named_agent(&agent, env);
     let mut out = vec![
         "--meta".to_string(),
         format!("agent={agent}"),
@@ -122,4 +139,31 @@ pub fn meta(topic: &str, agent_id: &str) -> Vec<String> {
         out.extend(["--meta".to_string(), format!("topic={topic}")]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_agent;
+
+    #[test]
+    fn variants_are_told_apart() {
+        let with = |agent: &str, set: &[(&str, &str)]| {
+            named_agent(agent, |name| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map_or(String::new(), |(_, value)| value.to_string())
+            })
+        };
+        let team = ("CLAUDE_CONFIG_DIR", "/home/a/.config/claude-team");
+        assert_eq!(with("claude", &[]), "claude");
+        assert_eq!(with("claude", &[team]), "claude-team");
+        // Started from that Claude, but another agent
+        assert_eq!(with("codex", &[team]), "codex");
+        assert_eq!(
+            with("codex", &[("CODEX_HOME", "/x/codex-lab")]),
+            "codex-lab"
+        );
+        assert_eq!(with("shell", &[team]), "shell");
+        assert_eq!(with("claude", &[team, ("RWORKER_AGENT", "mine")]), "mine");
+    }
 }

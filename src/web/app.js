@@ -5,6 +5,7 @@ import { detailPanel, openWorker, setupSplitter, updateDetail } from "./modules/
 import { changeLogSearch, chooseLogSuggestion, closeLogStream, closeLogSuggestions, followLogs, logsPath, placeLogSuggestions, setLogFullscreen, showLogSuggestions, updateLogSearchHighlight } from "./modules/logs.js";
 import { creates, form } from "./modules/forms.js";
 import { applyPrefs, openPalette, openSettings, toggleRail } from "./modules/palette.js";
+import { setAgentLooks } from "./modules/format.js";
 import { closeTerminal, terminalLive } from "./modules/term.js";
 import { followInventory, loadBackground, refresh, request } from "./modules/net.js";
 
@@ -96,6 +97,7 @@ async function openConsole(token = "", automatic = false) {
   try {
     const session = await request("session");
     state.authenticated = true;
+    setAgentLooks(session?.agents);
     if (token) {
       try { sessionStorage.setItem("rworker.operator", token); } catch { /* Storage disabled. */ }
     }

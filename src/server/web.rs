@@ -490,7 +490,10 @@ async fn session(headers: HeaderMap) -> Response {
             let sign_out = oidc::session_user(&headers)
                 .and(oidc::sign_out_url())
                 .or_else(|| std::env::var("RWORKER_WEB_SIGN_OUT_URL").ok());
-            reply(StatusCode::OK, json!({"data": {"signOutUrl": sign_out}}))
+            reply(
+                StatusCode::OK,
+                json!({"data": {"signOutUrl": sign_out, "agents": crate::looks::looks().list()}}),
+            )
         }
         Err(error) => failure(error),
     }

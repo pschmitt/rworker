@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Agents can have a label, icon and color of your own: a JSON file (`RWORKER_AGENTS_FILE`, else `~/.config/rworker/agents.json`), or `programs.rworker.agentLooks.agents` and, for the web console, `services.rworker.web.agentLooks.agents` ([Agent looks](docs/usage.md#agent-looks)). `RWORKER_AGENT_LOOKS=0` or `agentLooks.enable = false` turns the icons and colors of agents off. Codex, Antigravity and OpenCode have a color by default.
+
+- `up` and `claim` record which account of an agent it was: a Claude whose `CLAUDE_CONFIG_DIR` is `~/.config/claude-team` is `claude-team` instead of `claude` (a Codex by `CODEX_HOME` alike), and `RWORKER_AGENT` sets the name. `agent:claude` still matches; an exact `agent:^claude$` does not any more.
+
 - The builder gateway can lease GitHub runners again (`arch:aarch64`, `profile:gh-*`): since the units are sandboxed, its services could not write the lease state in `/var/lib/rworker-github` and failed with `Read-only file system`. A gateway that fails now also ends the client's SSH session within a minute; before, `nix build` waited forever.
 
 - `logs --follow` prints the plain stream in a panel of tmux-harness (`TMUX_HARNESS_PANEL` is set) instead of opening the TUI: the web UI and the app show a panel's scrollback, which tmux does not keep for a full-screen program, so they only got the few rows of the pane.

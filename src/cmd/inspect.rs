@@ -101,7 +101,7 @@ pub fn cmd_inspect(ctx: &Ctx, args: &[String]) -> R {
     outln(&paint(ctx, "1", "Creator:"));
     let mut agent = table::agent_label(ctx, get(&info, "agent"));
     if ctx.color {
-        agent = paint::agents(&agent);
+        agent = crate::looks::looks().paint(&agent);
     }
     let pid = or("agent_pid", "-");
     if pid != "-" {

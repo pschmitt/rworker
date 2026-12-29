@@ -100,7 +100,7 @@
             # and asked for its settings.
             hm-module =
               let
-                eval = nixpkgs.lib.evalModules {
+                evalWith = agentLooks: nixpkgs.lib.evalModules {
                   modules = [
                     self.homeModules.default
                     {
@@ -119,12 +119,22 @@
                           nixCache.awsCredentialsFile = "/run/secrets/aws";
                           mcp.enable = true;
                           aliases = [ "rk" ];
+                          inherit agentLooks;
                         };
                       };
                     }
                   ];
                 };
-                cfg = eval.config;
+                cfg = (evalWith {
+                  agents = [
+                    {
+                      id = "claude-team";
+                      kind = "claude";
+                      color = "#af87ff";
+                    }
+                  ];
+                }).config;
+                wrapperOf = agentLooks: "${(evalWith agentLooks).config.programs.rworker.finalPackage}/bin/rworker";
                 client = cfg.programs.rworker.finalPackage;
               in
               assert cfg.home.shellAliases.rk == "rworker";
@@ -139,6 +149,18 @@
                 grep -q 'RWORKER_SSH_CONTROL_MASTER.*0' "$(grep -o '/nix/store/[^"]*/bin/rworker' $wrapper)"
                 grep -q -- '--rworker ${client}/bin/rworker' ${cfg.programs.rworker.mcp.finalPackage}/bin/rworker-mcp
                 $wrapper __spec | grep -q '^action up '
+                # The looks of agents: configured, left alone and switched off
+                $wrapper __agent-colors | grep -q 'laude-team.*175;135;255'
+                ${wrapperOf { }} __agent-colors | grep -q '217;119;87'
+                ! grep -q RWORKER_AGENT ${wrapperOf { }}
+                off=${
+                  wrapperOf {
+                    enable = false;
+                    agents = [ { id = "claude-team"; } ];
+                  }
+                }
+                test -z "$($off __agent-colors)"
+                ! grep -q RWORKER_AGENTS_FILE $off
                 test -e ${client}/share/zsh/site-functions/_rworker
                 touch $out
               '';

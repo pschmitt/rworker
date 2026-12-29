@@ -131,6 +131,26 @@ assert
   services.rworker-inventory-api.environment.RWORKER_WEB_ORIGIN == "https://control.example.com";
 assert
   (builtins.head config.services.nginx.virtualHosts."control.example.com".listen).addr == "127.0.0.1";
+# The looks of agents: nothing unless they are set, and one switch when off
+assert !(services.rworker-inventory-api.environment ? RWORKER_AGENTS_FILE);
+assert !(services.rworker-inventory-api.environment ? RWORKER_AGENT_LOOKS);
+assert
+  let
+    console =
+      agentLooks:
+      (evaluateWith { services.rworker.web = { inherit agentLooks; }; } defaultApp)
+      .config.systemd.services.rworker-inventory-api.environment;
+    agents = [ { id = "claude-team"; } ];
+    on = console { inherit agents; };
+    off = console {
+      inherit agents;
+      enable = false;
+    };
+  in
+  on ? RWORKER_AGENTS_FILE
+  && !(on ? RWORKER_AGENT_LOOKS)
+  && !(off ? RWORKER_AGENTS_FILE)
+  && off.RWORKER_AGENT_LOOKS == "0";
 assert timers.rworker-reaper.timerConfig.OnUnitActiveSec == "1m";
 assert services.rworker-log-cache.serviceConfig.User == "operator";
 assert

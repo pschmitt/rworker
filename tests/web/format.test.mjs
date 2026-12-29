@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  agentGlyph,
+  agentLook,
   applySgr,
   dayLabel,
   duration,
@@ -19,12 +21,31 @@ import {
   profileSpecs,
   relative,
   searchMatch,
+  setAgentLooks,
   sortRows,
   stripAnsi,
   timestamp,
   ttlSeconds,
   workerKind,
 } from "../../src/web/modules/format.js";
+
+test("agents look as the server says, variants like their agent", () => {
+  setAgentLooks([
+    { id: "claude", kind: "claude", label: "Claude", icon: "\u{ec82}", color: "#d97757" },
+    { id: "claude-team", kind: "claude", label: "Claude Team", icon: "\u{f0ad}", color: "#af87ff" },
+  ]);
+  assert.equal(agentLook("claude-team").color, "#af87ff");
+  // Not in the console's font: the glyph of its kind
+  assert.equal(agentGlyph(agentLook("claude-team")), "\u{ec82}");
+  assert.deepEqual([agentLook("claude-lab").color, agentLook("claude-lab").label], ["#d97757", "claude-lab"]);
+  assert.equal(agentLook("claude-code").id, "claude");
+  assert.equal(agentLook("claudette"), undefined);
+  assert.equal(agentGlyph(undefined), "");
+  setAgentLooks([]);
+  assert.equal(agentLook("claude"), undefined);
+  setAgentLooks(undefined);
+  assert.equal(agentLook("claude"), undefined);
+});
 
 test("duration shortens seconds to the two largest units", () => {
   assert.equal(duration(10), "<1m");
