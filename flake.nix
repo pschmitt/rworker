@@ -100,40 +100,43 @@
             # and asked for its settings.
             hm-module =
               let
-                evalWith = agentLooks: nixpkgs.lib.evalModules {
-                  modules = [
-                    self.homeModules.default
-                    {
-                      options.home = {
-                        packages = nixpkgs.lib.mkOption { type = nixpkgs.lib.types.listOf nixpkgs.lib.types.package; };
-                        shellAliases = nixpkgs.lib.mkOption { type = nixpkgs.lib.types.attrsOf nixpkgs.lib.types.str; };
-                      };
-                      config = {
-                        _module.args.pkgs = pkgs;
-                        programs.rworker = {
-                          enable = true;
-                          controlHost = "control.example.com";
-                          publicKeyFile = "/keys/id_test.pub";
-                          icons = false;
-                          sshControlMaster = false;
-                          nixCache.awsCredentialsFile = "/run/secrets/aws";
-                          mcp.enable = true;
-                          aliases = [ "rk" ];
-                          inherit agentLooks;
+                evalWith =
+                  agentLooks:
+                  nixpkgs.lib.evalModules {
+                    modules = [
+                      self.homeModules.default
+                      {
+                        options.home = {
+                          packages = nixpkgs.lib.mkOption { type = nixpkgs.lib.types.listOf nixpkgs.lib.types.package; };
+                          shellAliases = nixpkgs.lib.mkOption { type = nixpkgs.lib.types.attrsOf nixpkgs.lib.types.str; };
                         };
-                      };
-                    }
-                  ];
-                };
-                cfg = (evalWith {
-                  agents = [
-                    {
-                      id = "claude-team";
-                      kind = "claude";
-                      color = "#af87ff";
-                    }
-                  ];
-                }).config;
+                        config = {
+                          _module.args.pkgs = pkgs;
+                          programs.rworker = {
+                            enable = true;
+                            controlHost = "control.example.com";
+                            publicKeyFile = "/keys/id_test.pub";
+                            icons = false;
+                            sshControlMaster = false;
+                            nixCache.awsCredentialsFile = "/run/secrets/aws";
+                            mcp.enable = true;
+                            aliases = [ "rk" ];
+                            inherit agentLooks;
+                          };
+                        };
+                      }
+                    ];
+                  };
+                cfg =
+                  (evalWith {
+                    agents = [
+                      {
+                        id = "claude-team";
+                        kind = "claude";
+                        color = "#af87ff";
+                      }
+                    ];
+                  }).config;
                 wrapperOf = agentLooks: "${(evalWith agentLooks).config.programs.rworker.finalPackage}/bin/rworker";
                 client = cfg.programs.rworker.finalPackage;
               in

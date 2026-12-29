@@ -12,19 +12,20 @@ let
   inherit (lib) mkOption types;
   looks = import ./agent-looks.nix { inherit lib pkgs; };
 
-  env = lib.filterAttrs (_: v: v != null) {
-    RWORKER_HOST = cfg.controlHost;
-    RWORKER_KEY = if cfg.publicKeyFile == null then null else toString cfg.publicKeyFile;
-    RWORKER_USER = cfg.user;
-    RWORKER_PROBE_TIMEOUT = if cfg.probeTimeout == null then null else toString cfg.probeTimeout;
-    RWORKER_ICONS = if cfg.icons then null else "0";
-    RWORKER_AWS_CREDENTIALS_FILE =
-      if cfg.nixCache.awsCredentialsFile == null then null else toString cfg.nixCache.awsCredentialsFile;
-    RWORKER_BUILDER_HOST = cfg.builderGateway.hostName;
-    RWORKER_BUILDER_IDENTITY = cfg.builderGateway.identityFile;
-    RWORKER_BUILDER_HOST_KEY = cfg.builderGateway.publicHostKey;
-  }
-  // looks.environment cfg.agentLooks;
+  env =
+    lib.filterAttrs (_: v: v != null) {
+      RWORKER_HOST = cfg.controlHost;
+      RWORKER_KEY = if cfg.publicKeyFile == null then null else toString cfg.publicKeyFile;
+      RWORKER_USER = cfg.user;
+      RWORKER_PROBE_TIMEOUT = if cfg.probeTimeout == null then null else toString cfg.probeTimeout;
+      RWORKER_ICONS = if cfg.icons then null else "0";
+      RWORKER_AWS_CREDENTIALS_FILE =
+        if cfg.nixCache.awsCredentialsFile == null then null else toString cfg.nixCache.awsCredentialsFile;
+      RWORKER_BUILDER_HOST = cfg.builderGateway.hostName;
+      RWORKER_BUILDER_IDENTITY = cfg.builderGateway.identityFile;
+      RWORKER_BUILDER_HOST_KEY = cfg.builderGateway.publicHostKey;
+    }
+    // looks.environment cfg.agentLooks;
 
   base = cfg.package.override {
     inherit (cfg) extraRuntimeInputs sshControlMaster;
